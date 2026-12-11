@@ -4,7 +4,6 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use freya::prelude::spawn_global;
-use freya::query::{MutationStateData, UseMutation};
 use freya::radio::RadioStation;
 use oneclient_auth::MinecraftAccount;
 use oneclient_common::GameLoader;
@@ -18,9 +17,9 @@ use oneclient_polyplus::{
 
 use crate::chat::{ChatRoster, ChatToast, FriendRequestStatus, FriendRequests, InviteGame};
 use crate::components::IconType;
+use crate::essential::POLYPLUS;
 use crate::hooks::{Actions, ClusterAction, ClusterMutation, PumpSignal};
 use crate::i18n::{t, tf};
-use crate::essential::POLYPLUS;
 use crate::invite_join::{self, InviteJoin};
 use crate::launcher;
 use crate::state::{AppChannel, AppState, AsyncStatus, InviteJoinPrompt, SocialTab};
@@ -302,10 +301,8 @@ async fn refresh_conversations(station: Station) -> bool {
     }
 
     let ticket = next_ticket(&CONVERSATIONS_TICKET);
-    let (first, special) = tokio::join!(
-        client.groups_page(None, GROUPS_PAGE),
-        client.special_chat()
-    );
+    let (first, special) =
+        tokio::join!(client.groups_page(None, GROUPS_PAGE), client.special_chat());
     if owner_of(station) != owner {
         return false;
     }
@@ -697,7 +694,11 @@ async fn load_names(station: Station) {
             .clone()
             .write_channel(AppChannel::Chat)
             .chat
-            .add_names(resolved.into_iter().map(|player| (player.id, player.username))),
+            .add_names(
+                resolved
+                    .into_iter()
+                    .map(|player| (player.id, player.username)),
+            ),
         Err(err) => tracing::warn!("could not resolve player names: {err:#}"),
     }
 }
@@ -1402,23 +1403,14 @@ impl Actions {
         self.nudge(PumpSignal::JoinInvite(invite_id));
     }
 
-    pub fn create_cluster_and_join(
-        &self,
-        mutation: UseMutation<ClusterMutation>,
-        action: ClusterAction,
-        invite_id: i32,
-    ) {
+    pub fn create_cluster_and_join(&self, action: ClusterAction, invite_id: i32) {
         let Some(claim) = claim_join(invite_id) else {
             return;
         };
         let actions = self.clone();
         let owner = owner_of(self.station());
         spawn_global(async move {
-            let failed = matches!(
-                &*mutation.mutate_async(action).await.state(),
-                MutationStateData::Settled { res: Err(_), .. }
-            );
-            if !failed {
+            if ClusterMutation::run_detached(action).await.is_ok() {
                 finish_invite_join(actions, invite_id, owner, claim).await;
             }
         });

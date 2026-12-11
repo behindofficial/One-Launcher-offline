@@ -375,9 +375,7 @@ async fn download_attempt(
     let declared = if expected_size > 0 {
         Some(expected_size)
     } else if resumed_offset > 0 {
-        response
-            .content_length()
-            .map(|len| resumed_offset + len)
+        response.content_length().map(|len| resumed_offset + len)
     } else {
         response.content_length()
     };
@@ -424,7 +422,8 @@ async fn download_attempt(
                     .await
                     .map_err(polyio::IOError::from)?
             };
-            let mut writer = tokio::io::BufWriter::with_capacity(write_buffer_capacity(total), file);
+            let mut writer =
+                tokio::io::BufWriter::with_capacity(write_buffer_capacity(total), file);
 
             loop {
                 if control.is_cancelled() {
@@ -708,8 +707,8 @@ async fn download_part(
         let response = match first.take() {
             Some(response) => response,
             None => {
-                let response = send_interruptible(client, url, Some((start + got, end)), control)
-                    .await?;
+                let response =
+                    send_interruptible(client, url, Some((start + got, end)), control).await?;
                 if !serves_range(&response, start + got, length) {
                     return Err(RequestError::IncompleteBody {
                         source_desc: format!(

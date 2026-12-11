@@ -3,7 +3,7 @@ use oneclient_common::GameLoader;
 use oneclient_db::models::ClusterKind;
 
 use crate::components::{Button, modal};
-use crate::hooks::{ClusterAction, use_cluster_mutation, use_dispatch, use_invite_join};
+use crate::hooks::{ClusterAction, use_dispatch, use_invite_join};
 use crate::i18n::{t, tf};
 use crate::invite_join::custom_loader;
 use crate::state::InviteJoinPrompt;
@@ -18,13 +18,15 @@ pub struct InviteJoinPopup;
 impl Component for InviteJoinPopup {
     fn render(&self) -> impl IntoElement {
         let dispatch = use_dispatch();
-        let mutation = use_cluster_mutation();
         let close = dispatch.clone();
         let on_close = EventHandler::new(move |()| close.clear_invite_join());
 
         match use_invite_join() {
             None => rect().into_element(),
-            Some(InviteJoinPrompt::Pick { invite_id, clusters }) => ClusterPickerModal {
+            Some(InviteJoinPrompt::Pick {
+                invite_id,
+                clusters,
+            }) => ClusterPickerModal {
                 selected: None,
                 only: Some(clusters),
                 on_close,
@@ -58,7 +60,7 @@ impl Component for InviteJoinPopup {
                                 creating.link_polyplus_and_join(invite_id);
                             } else {
                                 let action = oneclient_cluster(version.clone(), loader);
-                                creating.create_cluster_and_join(mutation, action, invite_id);
+                                creating.create_cluster_and_join(action, invite_id);
                             }
                         })
                         .text(if unlinked {

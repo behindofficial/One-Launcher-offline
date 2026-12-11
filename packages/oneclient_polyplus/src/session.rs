@@ -1,10 +1,12 @@
 use std::collections::HashSet;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use futures_util::{SinkExt, TryStreamExt};
 use rand::Rng;
+use reqwest::StatusCode;
+use reqwest::header::{HeaderMap, RETRY_AFTER};
 use reqwest_websocket::{Message, Upgrade};
 use uuid::Uuid;
 
@@ -14,7 +16,8 @@ use oneclient_net::RequestError;
 
 use crate::packets::{ClientboundPacket, ServerboundPacket};
 use crate::{
-    PlusClient, PlusError, REQUEST_TIMEOUT, api, base_url, colors, party, plus_blocked, social_allowed,
+    PlusClient, PlusError, REQUEST_TIMEOUT, api, base_url, colors, party, plus_blocked,
+    social_allowed,
 };
 
 const MOJANG_JOIN_URL: &str = "https://sessionserver.mojang.com/session/minecraft/join";
@@ -23,6 +26,11 @@ const PING_INTERVAL: Duration = Duration::from_secs(30);
 
 const RECONNECT_DELAY: Duration = Duration::from_secs(15);
 const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(300);
+
+const DEFAULT_LOGIN_PAUSE: Duration = Duration::from_secs(60);
+const MAX_LOGIN_PAUSE: Duration = Duration::from_secs(300);
+
+static LOGIN_PAUSED_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 
 const MAX_PLAYERS_PER_PACKET: usize = 64;
 const MAX_WATCHED_PLAYERS: usize = 512;
@@ -250,14 +258,20 @@ where
                 sync_watched(websocket, &mut subscribed, &wanted).await?;
             }
             Frame::Colors(request) => {
-                websocket.send(Message::Text(pending.begin(request))).await?;
+                websocket
+                    .send(Message::Text(pending.begin(request)))
+                    .await?;
             }
             Frame::Message(Some(Message::Text(payload))) => {
                 if let Some(snapshot) = pending.answer(&payload) {
                     // Saved colors come with a subscription to oneself, which isn't wanted after
                     if snapshot && !subscribed.contains(&account_id) {
                         let players = &[account_id];
-                        send(websocket, &ServerboundPacket::UnsubscribePlayers { players }).await?;
+                        send(
+                            websocket,
+                            &ServerboundPacket::UnsubscribePlayers { players },
+                        )
+                        .await?;
                     }
                     continue;
                 }
@@ -427,6 +441,17 @@ pub(crate) async fn login(
         return Err(PlusError::ConsentRequired);
     }
 
+    let paused = LOGIN_PAUSED_UNTIL
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some_and(|until| Instant::now() < until);
+    if paused {
+        return Err(PlusError::LoginRejected {
+            username: account.username.clone(),
+            status: StatusCode::SERVICE_UNAVAILABLE.as_u16(),
+        });
+    }
+
     let server_id = generate_server_id();
 
     let join = client
@@ -459,6 +484,13 @@ pub(crate) async fn login(
         .send()
         .await?;
 
+    if login.status() == StatusCode::SERVICE_UNAVAILABLE {
+        let pause = login_pause(login.headers());
+        *LOGIN_PAUSED_UNTIL
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Instant::now() + pause);
+        tracing::warn!("[plus] sign-in is rate limited by Mojang; pausing logins for {pause:?}");
+    }
     if !login.status().is_success() {
         return Err(PlusError::LoginRejected {
             username: account.username.clone(),
@@ -467,6 +499,34 @@ pub(crate) async fn login(
     }
 
     Ok(login.json::<LoginResponse>().await?.token)
+}
+
+pub(crate) async fn refresh(client: &reqwest::Client, token: &str) -> Result<String, PlusError> {
+    let response = client
+        .post(format!("{}/account/refresh", base_url()))
+        .timeout(REQUEST_TIMEOUT)
+        .bearer_auth(token)
+        .header("Accept", "application/json")
+        .send()
+        .await?;
+
+    if !response.status().is_success() {
+        return Err(PlusError::Api {
+            status: response.status().as_u16(),
+            body: response.text().await.unwrap_or_default(),
+        });
+    }
+
+    Ok(response.json::<LoginResponse>().await?.token)
+}
+
+fn login_pause(headers: &HeaderMap) -> Duration {
+    headers
+        .get(RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse().ok())
+        .map_or(DEFAULT_LOGIN_PAUSE, Duration::from_secs)
+        .min(MAX_LOGIN_PAUSE)
 }
 
 fn generate_server_id() -> String {
@@ -489,14 +549,33 @@ mod tests {
 
     #[test]
     fn failures_back_off_up_to_the_cap_and_any_connection_resets_the_wait() {
-        assert_eq!(next_delay(&Outcome::Failed, RECONNECT_DELAY), RECONNECT_DELAY * 2);
-        assert_eq!(next_delay(&Outcome::Failed, MAX_RECONNECT_DELAY), MAX_RECONNECT_DELAY);
-        assert_eq!(next_delay(&Outcome::Connected, MAX_RECONNECT_DELAY), RECONNECT_DELAY);
-        assert_eq!(next_delay(&Outcome::NoAccount, MAX_RECONNECT_DELAY), RECONNECT_DELAY);
-        assert_eq!(next_delay(&Outcome::Restart, MAX_RECONNECT_DELAY), RECONNECT_DELAY);
+        assert_eq!(
+            next_delay(&Outcome::Failed, RECONNECT_DELAY),
+            RECONNECT_DELAY * 2
+        );
+        assert_eq!(
+            next_delay(&Outcome::Failed, MAX_RECONNECT_DELAY),
+            MAX_RECONNECT_DELAY
+        );
+        assert_eq!(
+            next_delay(&Outcome::Connected, MAX_RECONNECT_DELAY),
+            RECONNECT_DELAY
+        );
+        assert_eq!(
+            next_delay(&Outcome::NoAccount, MAX_RECONNECT_DELAY),
+            RECONNECT_DELAY
+        );
+        assert_eq!(
+            next_delay(&Outcome::Restart, MAX_RECONNECT_DELAY),
+            RECONNECT_DELAY
+        );
     }
 
-    fn account(kind: oneclient_auth::AccountKind, token: &str, signed_out: bool) -> MinecraftAccount {
+    fn account(
+        kind: oneclient_auth::AccountKind,
+        token: &str,
+        signed_out: bool,
+    ) -> MinecraftAccount {
         MinecraftAccount {
             id: Uuid::from_u128(1),
             username: "player".to_string(),
@@ -731,7 +810,10 @@ mod tests {
         .expect("the lobby should hear the packet");
 
         assert_eq!(received, party_id);
-        assert!(bus.try_recv().is_err(), "party traffic stays off the chat bus");
+        assert!(
+            bus.try_recv().is_err(),
+            "party traffic stays off the chat bus"
+        );
     }
 
     #[tokio::test]
@@ -810,7 +892,28 @@ mod tests {
         pumping.abort();
         let _ = pumping.await;
         assert!(bus.try_recv().is_err(), "colors stay off the chat bus");
-        assert!(matches!(colors::saved(account).await, Err(PlusError::NotConnected)));
+        assert!(matches!(
+            colors::saved(account).await,
+            Err(PlusError::NotConnected)
+        ));
+    }
+
+    #[test]
+    fn login_pause_follows_retry_after_within_bounds() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(login_pause(&headers), DEFAULT_LOGIN_PAUSE);
+
+        headers.insert(RETRY_AFTER, "30".parse().unwrap());
+        assert_eq!(login_pause(&headers), Duration::from_secs(30));
+
+        headers.insert(RETRY_AFTER, "86400".parse().unwrap());
+        assert_eq!(login_pause(&headers), MAX_LOGIN_PAUSE);
+
+        headers.insert(
+            RETRY_AFTER,
+            "Wed, 21 Oct 2015 07:28:00 GMT".parse().unwrap(),
+        );
+        assert_eq!(login_pause(&headers), DEFAULT_LOGIN_PAUSE);
     }
 
     #[test]

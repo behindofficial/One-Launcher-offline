@@ -19,9 +19,8 @@ use oneclient_net::RequestError;
 
 pub use models::{
     BlockedPlayer, CursorPage, Friend, FriendRequest, GroupKind, GroupMessage, GroupSummary,
-    IncomingSessionInvite, LastMessage,
-    MAX_MESSAGE_LENGTH, MAX_PAGE_SIZE, MAX_RESOLVE_BATCH, PlayerStatus, RelationshipKind,
-    ResolvedPlayer, SessionInvite, SpecialChatStatus,
+    IncomingSessionInvite, LastMessage, MAX_MESSAGE_LENGTH, MAX_PAGE_SIZE, MAX_RESOLVE_BATCH,
+    PlayerStatus, RelationshipKind, ResolvedPlayer, SessionInvite, SpecialChatStatus,
 };
 pub use packets::ClientboundPacket;
 

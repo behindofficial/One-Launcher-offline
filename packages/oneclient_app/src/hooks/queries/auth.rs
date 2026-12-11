@@ -230,10 +230,7 @@ impl MutationCapability for AddMicrosoftAccountMutation {
 
     async fn run(&self, _keys: &Self::Keys) -> Result<Self::Ok, Self::Err> {
         let state = crate::launcher::state()?;
-        let flow = state
-            .auth
-            .begin_microsoft_login(login_page_copy())
-            .await?;
+        let flow = state.auth.begin_microsoft_login(login_page_copy()).await?;
         Ok(state.auth.finish_microsoft_login(flow).await?)
     }
 

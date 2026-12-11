@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use oneclient_db::dao::artifact as artifact_dao;
@@ -79,7 +79,11 @@ fn shared_prefetch(
     ctx: &ContentCtx,
 ) -> SharedPrefetch {
     let key = prefetch_key(file);
-    let mut running = ctx.prefetches.running.lock().unwrap();
+    let mut running = ctx
+        .prefetches
+        .running
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     if let Some((task, source)) = running.get(&key) {
         if let Some(child) = child {
             source.mirror_into(child.clone());

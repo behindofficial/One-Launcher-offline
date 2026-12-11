@@ -93,9 +93,9 @@ pub struct GlobalArtifactRow {
 /// Either id may be empty: the providers pin a project, a version, or both.
 #[derive(Debug, Clone, FromRow)]
 pub struct ReleaseDependencyRow {
-	pub dependency_project_id: String,
-	pub dependency_version_id: String,
-	pub kind: String,
+    pub dependency_project_id: String,
+    pub dependency_version_id: String,
+    pub kind: String,
 }
 
 /// A dependency declared by an artifact the cluster has installed.
@@ -104,12 +104,12 @@ pub struct ReleaseDependencyRow {
 /// `dependency_project_id` — so a caller after the reverse graph inverts it.
 #[derive(Debug, Clone, FromRow)]
 pub struct ClusterDependencyEdgeRow {
-	/// The installed artifact that declares the dependency.
-	pub hash: String,
-	pub provider: i64,
-	pub dependency_project_id: String,
-	pub dependency_version_id: String,
-	pub kind: String,
+    /// The installed artifact that declares the dependency.
+    pub hash: String,
+    pub provider: i64,
+    pub dependency_project_id: String,
+    pub dependency_version_id: String,
+    pub kind: String,
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -124,7 +124,7 @@ pub struct ClusterReleaseIdentityRow {
 /// recorded.
 #[derive(Debug, Clone, FromRow)]
 pub struct UnsyncedReleaseRow {
-	pub provider: i64,
-	pub project_id: String,
-	pub version_id: String,
+    pub provider: i64,
+    pub project_id: String,
+    pub version_id: String,
 }

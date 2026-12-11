@@ -51,9 +51,10 @@ impl Component for ProcessLogs {
         let body = if active {
             let lines = game.logs_for(self.cluster_id);
             let has_log = !lines.is_empty();
-            let (visible, numbers) = filter
-                .borrow_mut()
-                .update(&lines, &search.read(), *level.read());
+            let (visible, numbers) =
+                filter
+                    .borrow_mut()
+                    .update(&lines, &search.read(), *level.read());
             let on_jump = numbers.is_some().then(|| {
                 EventHandler::from(move |()| {
                     search.set(String::new());
@@ -199,7 +200,12 @@ mod tests {
         assert_eq!(filter.update(&first, "NEEDLE", LevelFilter::All).0.len(), 1);
 
         let next = Arc::new(vec![Arc::from("[INFO] Next session")]);
-        assert!(filter.update(&next, "NEEDLE", LevelFilter::All).0.is_empty());
+        assert!(
+            filter
+                .update(&next, "NEEDLE", LevelFilter::All)
+                .0
+                .is_empty()
+        );
         assert_eq!(filter.update(&next, "NEXT", LevelFilter::Info).0.len(), 1);
         assert!(Arc::ptr_eq(
             &next,

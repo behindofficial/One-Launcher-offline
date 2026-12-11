@@ -204,7 +204,8 @@ async fn a_cached_jar_that_changed_on_disk_stays_out_of_the_modrinth_index() {
     let source = state.clusters.create(&global, options).await.unwrap();
 
     let claimed = polyio::sha1_bytes(&jar("original"));
-    common::link_modrinth_cached_jar(&state, source.id, "ChangedVer", &jar("changed"), &claimed).await;
+    common::link_modrinth_cached_jar(&state, source.id, "ChangedVer", &jar("changed"), &claimed)
+        .await;
 
     let scratch = polyio::testing::ScratchDir::new("cluster-share-changed");
     let dest = scratch.path().join("Changed.mrpack");
@@ -241,16 +242,6 @@ async fn a_cached_jar_that_changed_on_disk_stays_out_of_the_modrinth_index() {
     assert_eq!(download["sha1"], serde_json::Value::String(claimed));
 }
 
-async fn write_archive(path: &std::path::Path, entries: Vec<(String, Vec<u8>)>) {
-    let file = tokio::fs::File::create(path).await.unwrap();
-    let mut writer = async_zip::tokio::write::ZipFileWriter::with_tokio(file);
-    for (name, data) in entries {
-        let builder = async_zip::ZipEntryBuilder::new(name.into(), async_zip::Compression::Stored);
-        writer.write_entry_whole(builder, &data).await.unwrap();
-    }
-    writer.close().await.unwrap();
-}
-
 #[tokio::test]
 async fn a_crafted_share_cannot_write_outside_its_folder_or_reach_unknown_hosts() {
     let state = oneclient_core::dev::ephemeral_state().await.unwrap();
@@ -270,7 +261,7 @@ async fn a_crafted_share_cannot_write_outside_its_folder_or_reach_unknown_hosts(
         }],
         "dependencies": {"minecraft": "1.21.1", "fabric-loader": "0.16.5"}
     });
-    write_archive(
+    common::write_archive::<String>(
         &archive,
         vec![
             ("modrinth.index.json".into(), serde_json::to_vec(&index).unwrap()),
@@ -448,7 +439,7 @@ async fn a_shared_oneclient_instance_counts_its_bundle_mods() {
         "mc_version": group.mc_version,
         "mc_loader": loader
     });
-    write_archive(
+    common::write_archive::<String>(
         &archive,
         vec![
             (
@@ -647,7 +638,7 @@ async fn compatibility_exports_carry_the_modpacks_own_files_over() {
         "files": [],
         "dependencies": {"minecraft": "1.21.1", "fabric-loader": "0.16.5"}
     });
-    write_archive(
+    common::write_archive::<String>(
         &pack,
         vec![
             (
@@ -818,7 +809,7 @@ async fn crafted_download_names_in_a_share_are_refused() {
         "mc_loader": "Fabric",
         "downloads": downloads
     });
-    write_archive(
+    common::write_archive::<String>(
         &archive,
         vec![
             (

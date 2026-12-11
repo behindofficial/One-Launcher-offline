@@ -579,7 +579,8 @@ impl ChatState {
         self.messages
             .retain(|group_id, _| kept.contains(group_id) || active == Some(*group_id));
         let messages = &self.messages;
-        self.synced.retain(|group_id, _| messages.contains_key(group_id));
+        self.synced
+            .retain(|group_id, _| messages.contains_key(group_id));
         self.sort();
         self.status = AsyncStatus::Ready;
         self.error = None;
@@ -921,7 +922,10 @@ mod tests {
 
     #[test]
     fn shortcodes_become_emoji_and_unknown_ones_stay() {
-        assert_eq!(expand_shortcodes("hi :fire: 12:30:45 :nope:"), "hi 🔥 12:30:45 :nope:");
+        assert_eq!(
+            expand_shortcodes("hi :fire: 12:30:45 :nope:"),
+            "hi 🔥 12:30:45 :nope:"
+        );
     }
 
     #[test]

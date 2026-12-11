@@ -2,7 +2,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
 use freya::prelude::{
-    Code, Key, Modifiers, Platform, RendererContext, WindowConfig, WinitPlatformExt, spawn_global,
+    Code, GpuPreference, Key, Modifiers, Platform, RendererContext, RendererPreference,
+    WindowConfig, WinitPlatformExt, spawn_global,
 };
 use freya::radio::RadioStation;
 use freya::winit::window::WindowId;
@@ -20,6 +21,19 @@ thread_local! {
     static REOPENING: Cell<bool> = const { Cell::new(false) };
     static MAIN_WINDOW_CONFIG: RefCell<Option<Box<dyn Fn() -> WindowConfig>>> =
         const { RefCell::new(None) };
+}
+
+#[must_use]
+pub fn renderer() -> RendererPreference {
+    if cfg!(all(target_os = "windows", target_arch = "aarch64"))
+        && std::env::var_os("FREYA_RENDERER").is_none()
+    {
+        RendererPreference::Vulkan {
+            gpu_preference: GpuPreference::Auto,
+        }
+    } else {
+        RendererPreference::Auto
+    }
 }
 
 /// Builds the main window again after it was closed to the background
@@ -191,11 +205,16 @@ fn select_in_file_manager(path: &std::path::Path) -> std::io::Result<()> {
 
 #[cfg(target_os = "macos")]
 fn select_in_file_manager(path: &std::path::Path) -> std::io::Result<()> {
-    let status = std::process::Command::new("open").arg("-R").arg(path).status()?;
+    let status = std::process::Command::new("open")
+        .arg("-R")
+        .arg(path)
+        .status()?;
     if status.success() {
         Ok(())
     } else {
-        Err(std::io::Error::other(format!("open -R exited with {status}")))
+        Err(std::io::Error::other(format!(
+            "open -R exited with {status}"
+        )))
     }
 }
 
@@ -805,7 +824,9 @@ pub mod macos {
 
             let class = objc_getClass(c"WinitApplicationDelegate".as_ptr());
             if class.is_null() {
-                tracing::warn!("winit's app delegate is missing, the Dock icon won't reopen the window");
+                tracing::warn!(
+                    "winit's app delegate is missing, the Dock icon won't reopen the window"
+                );
                 return;
             }
             // Fails only if a future winit implements it itself, which is just as good

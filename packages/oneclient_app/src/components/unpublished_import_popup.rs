@@ -11,7 +11,7 @@ use crate::theme::{colors, rounded, text_size};
 use crate::ui::border_all_color;
 use crate::utils::count_label;
 
-const DIALOG_W: f32 = 500.;
+const DIALOG_W: f32 = 640.;
 const DIALOG_PAD: f32 = 22.;
 const SECTION_GAP: f32 = 16.;
 const BODY_MAX_H: f32 = 380.;
@@ -113,8 +113,15 @@ fn dialog(
             ))
             .into_element()
     });
-    let unpublished: usize = import.instances.iter().map(|instance| instance.mods.len()).sum();
-    let listed = import.instances.iter().all(|instance| instance.unconfirmed == 0);
+    let unpublished: usize = import
+        .instances
+        .iter()
+        .map(|instance| instance.mods.len())
+        .sum();
+    let listed = import
+        .instances
+        .iter()
+        .all(|instance| instance.unconfirmed == 0);
     let without = (listed && unpublished > 0).then(|| {
         Button::new()
             .secondary()

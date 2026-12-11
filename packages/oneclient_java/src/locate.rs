@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use crate::checker::{JavaCheckInfo, check_java_runtime};
 use crate::data::java_executable_relative_path;
 use crate::error::JavaResult;
-use crate::service::parse_major_version;
+use crate::platform::runs_natively;
+use crate::service::{below_patch_floor, parse_major_version};
 use oneclient_common::constants::JAVA_BIN;
 
 pub type LocatedJava = (PathBuf, JavaCheckInfo);
@@ -44,32 +45,14 @@ pub fn best_for_major(candidates: &[LocatedJava], major: u32) -> Option<&Located
         .min_by(|(_, a), (_, b)| compare_candidates(a, b))
 }
 
-/// The closest installed JDK that still covers `major`.
-///
-/// A newer JDK runs older bytecode, so an installed Java 21 satisfies a Java 17
-/// target without pulling another runtime down. Only a real JDK qualifies a JRE
-/// of a newer major is no safer than the JRE the game already rejected.
-#[must_use]
-pub fn best_jdk_at_least(candidates: &[LocatedJava], major: u32) -> Option<&LocatedJava> {
-    candidates
-        .iter()
-        .filter(|(_, info)| {
-            info.is_jdk && parse_major_version(&info.version).is_ok_and(|found| found >= major)
-        })
-        .min_by(|(_, a), (_, b)| {
-            let a_major = parse_major_version(&a.version).unwrap_or(u32::MAX);
-            let b_major = parse_major_version(&b.version).unwrap_or(u32::MAX);
-            // Closest to the request first, then the newest build of that major
-            a_major
-                .cmp(&b_major)
-                .then_with(|| compare_candidates(a, b))
-        })
-}
-
-/// Best first a JDK beats a JRE outright then the newer version wins
+/// Best first a build without known GC bugs beats one with them, then a
+/// native build beats an emulated one, then a JDK beats a JRE, then the newer
+/// version wins
 fn compare_candidates(a: &JavaCheckInfo, b: &JavaCheckInfo) -> Ordering {
-    b.is_jdk
-        .cmp(&a.is_jdk)
+    below_patch_floor(&a.version)
+        .cmp(&below_patch_floor(&b.version))
+        .then_with(|| runs_natively(&b.os_arch).cmp(&runs_natively(&a.os_arch)))
+        .then_with(|| b.is_jdk.cmp(&a.is_jdk))
         .then_with(|| version_key(b).cmp(&version_key(a)))
 }
 
@@ -266,6 +249,36 @@ mod tests {
         ]);
 
         assert_eq!(ranking, vec!["/jdk-21.0.10", "/jdk-21.0.9"]);
+    }
+
+    #[test]
+    fn a_native_jre_beats_a_newer_emulated_jdk() {
+        use crate::platform::{HostArch, HostTarget};
+
+        let native = HostTarget::native().arch;
+        let other = match native {
+            HostArch::X86_64 => HostArch::Aarch64,
+            _ => HostArch::X86_64,
+        };
+        let mut native_jre = candidate("/native", "25.0.5", false);
+        native_jre.1.os_arch = native.os_arch().to_string();
+        let mut emulated_jdk = candidate("/emulated", "25.0.6", true);
+        emulated_jdk.1.os_arch = other.os_arch().to_string();
+
+        assert_eq!(
+            ranked(vec![emulated_jdk, native_jre]),
+            vec!["/native", "/emulated"]
+        );
+    }
+
+    #[test]
+    fn a_fixed_jre_beats_a_jdk_with_known_gc_bugs() {
+        let ranking = ranked(vec![
+            candidate("/jdk-25.0.2", "25.0.2", true),
+            candidate("/jre-25.0.5", "25.0.5", false),
+        ]);
+
+        assert_eq!(ranking, vec!["/jre-25.0.5", "/jdk-25.0.2"]);
     }
 
     #[test]

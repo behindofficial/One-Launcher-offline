@@ -253,8 +253,9 @@ impl Component for Clusters {
         let (orbit, rest): (Vec<&Cluster>, Vec<&Cluster>) = instances
             .iter()
             .partition(|c| c.kind == oneclient_core::clusters::ClusterKind::Orbit);
-        let (packs, custom): (Vec<&Cluster>, Vec<&Cluster>) =
-            rest.into_iter().partition(|c| c.linked_modpack_hash.is_some());
+        let (packs, custom): (Vec<&Cluster>, Vec<&Cluster>) = rest
+            .into_iter()
+            .partition(|c| c.linked_modpack_hash.is_some());
 
         let body_w = *body_width.read();
         let sidebar_w = if body_w < COMPACT_BELOW_PX {

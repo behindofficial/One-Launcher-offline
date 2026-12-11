@@ -77,8 +77,11 @@ impl Component for PackageUpdatePopup {
 
         let groups = snapshot.package_updates.clone();
 
-        let prompt_clusters: Vec<ClusterId> =
-            groups.iter().flatten().map(|group| group.cluster_id).collect();
+        let prompt_clusters: Vec<ClusterId> = groups
+            .iter()
+            .flatten()
+            .map(|group| group.cluster_id)
+            .collect();
         let mut shown_clusters = use_state(Vec::<ClusterId>::new);
         if *shown_clusters.peek() != prompt_clusters {
             shown_clusters.set(prompt_clusters.clone());

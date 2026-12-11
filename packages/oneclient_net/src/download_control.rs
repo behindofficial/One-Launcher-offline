@@ -183,7 +183,8 @@ fn global_cell() -> &'static DownloadControl {
 }
 
 fn registry() -> &'static Mutex<HashMap<u64, DownloadControl>> {
-    static REG: std::sync::OnceLock<Mutex<HashMap<u64, DownloadControl>>> = std::sync::OnceLock::new();
+    static REG: std::sync::OnceLock<Mutex<HashMap<u64, DownloadControl>>> =
+        std::sync::OnceLock::new();
     REG.get_or_init(|| Mutex::new(HashMap::new()))
 }
 

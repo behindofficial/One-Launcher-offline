@@ -71,7 +71,10 @@ mod tests {
             ("f", Code::KeyF, AppShortcut::FocusSearch),
             ("L", Code::KeyL, AppShortcut::FocusSearch),
         ] {
-            assert_eq!(mac(ch(key), code, CMD | Modifiers::CAPS_LOCK), Some(shortcut));
+            assert_eq!(
+                mac(ch(key), code, CMD | Modifiers::CAPS_LOCK),
+                Some(shortcut)
+            );
             assert_eq!(pc(ch(key), code, CTRL), Some(shortcut));
             assert_eq!(mac(ch(key), code, CTRL), None);
             assert_eq!(pc(ch(key), code, CTRL | Modifiers::ALT), None);

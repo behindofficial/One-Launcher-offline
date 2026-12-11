@@ -108,7 +108,10 @@ impl LauncherError {
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
         if self.is_login_cancelled()
-            || matches!(self, LauncherError::JavaError(oneclient_java::JavaError::Cancelled))
+            || matches!(
+                self,
+                LauncherError::JavaError(oneclient_java::JavaError::Cancelled)
+            )
         {
             return true;
         }

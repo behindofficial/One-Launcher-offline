@@ -36,7 +36,10 @@ async fn offline_account_works_without_microsoft() {
 
     assert_eq!(offline.kind, AccountKind::Offline);
     assert_eq!(offline.username, "Steve");
-    assert_eq!(store.default_account().await.unwrap().unwrap().id, offline.id);
+    assert_eq!(
+        store.default_account().await.unwrap().unwrap().id,
+        offline.id
+    );
 }
 
 #[tokio::test]

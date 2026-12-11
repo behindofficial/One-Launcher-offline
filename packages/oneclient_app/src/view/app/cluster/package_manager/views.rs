@@ -994,7 +994,9 @@ impl Component for ContentBox {
             let mut request = crate::hooks::COPIES_REQUEST
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            let Some((_, wanted)) = request.as_ref().filter(|(cluster, _)| *cluster == cluster_id)
+            let Some((_, wanted)) = request
+                .as_ref()
+                .filter(|(cluster, _)| *cluster == cluster_id)
             else {
                 return;
             };
