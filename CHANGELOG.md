@@ -1,3 +1,11 @@
+## 2.13.2 (2026-12-11)
+
+### Fixes
+
+- Added checking if the cluster you're launching has been used by other account and offering to use it
+- Added Litematica support in launcher
+- Added overrides in modpacks browser
+
 ## 2.14.0 (2026-11-30)
 
 ### Features
