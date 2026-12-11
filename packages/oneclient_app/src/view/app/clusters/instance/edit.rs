@@ -48,7 +48,6 @@ fn kind_label(kind: ClusterKind) -> &'static str {
         ClusterKind::OneClient => "OneClient",
         ClusterKind::Vanilla => "Vanilla",
         ClusterKind::Modded => t("oneclient.clusters.instance.edit.kind.modded"),
-        ClusterKind::Orbit => "Orbit Version",
     }
 }
 

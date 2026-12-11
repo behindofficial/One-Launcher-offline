@@ -33,10 +33,7 @@ pub fn heading(picks: &Picks) -> (&'static str, String) {
                 TypeChoice::OneClient => {
                     t("oneclient.clusters.instance.copy.version.subtitle.oneclient").to_string()
                 }
-                TypeChoice::Scratch
-                | TypeChoice::Modpack
-                | TypeChoice::Import
-                | TypeChoice::Orbit => {
+                TypeChoice::Scratch | TypeChoice::Modpack | TypeChoice::Import => {
                     t("oneclient.clusters.instance.copy.version.subtitle.any").to_string()
                 }
             },
@@ -99,9 +96,6 @@ pub fn footer_note(picks: &Picks) -> String {
             }
             TypeChoice::Import => {
                 t("oneclient.clusters.instance.copy.note.type.import").to_string()
-            }
-            TypeChoice::Orbit => {
-                t("oneclient.clusters.instance.steps.type.orbit.title").to_string()
             }
         },
         Step::Folder => match &picks.folder {
@@ -196,9 +190,7 @@ fn screening_note(picks: &Picks) -> String {
             ([], true) => {
                 t("oneclient.clusters.instance.copy.note.import_review.none_modpack").to_string()
             }
-            ([], false) => {
-                t("oneclient.clusters.instance.copy.note.import_review.none").to_string()
-            }
+            ([], false) => t("oneclient.clusters.instance.copy.note.import_review.none").to_string(),
             (parts, true) => tf(
                 "oneclient.clusters.instance.copy.note.import_review.parts_modpack",
                 &[&parts.join(", ")],
@@ -218,9 +210,6 @@ pub fn step_value(wizard: Wizard, picks: &Picks, step: Step) -> String {
             TypeChoice::Scratch => t("oneclient.clusters.instance.copy.value.scratch").to_string(),
             TypeChoice::Modpack => t("oneclient.clusters.instance.copy.value.modpack").to_string(),
             TypeChoice::Import => t("oneclient.clusters.instance.copy.value.import").to_string(),
-            TypeChoice::Orbit => {
-                t("oneclient.clusters.instance.steps.type.orbit.title").to_string()
-            }
         },
         Step::Folder => match &picks.folder {
             FolderChoice::Shared => t("oneclient.clusters.instance.copy.value.shared").to_string(),
@@ -299,10 +288,12 @@ fn review_parts(picks: &Picks) -> Vec<String> {
 
 pub fn is_ready(picks: &Picks) -> bool {
     match picks.step {
-        Step::Bundles if picks.improving => picks
-            .improve_targets
-            .as_ref()
-            .is_some_and(|targets| targets.is_empty() || picks.bundles.loaded),
+        Step::Bundles if picks.improving => {
+            picks
+                .improve_targets
+                .as_ref()
+                .is_some_and(|targets| targets.is_empty() || picks.bundles.loaded)
+        }
         Step::Type | Step::Folder | Step::Bundles | Step::Modpack => true,
         Step::Loader => picks.loader.chosen.is_some_and(|loader| picks.fits(loader)),
         Step::Version => {

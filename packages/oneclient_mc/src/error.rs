@@ -46,9 +46,6 @@ pub enum McError {
     #[error("cancelled: {failed} file(s) could not be downloaded")]
     IncompleteInstallCancelled { failed: usize },
 
-    #[error("orbit download: {0}")]
-    Orbit(String),
-
     /// A Mojang response was well-formed JSON but not what the API documents
     #[error("minecraft: {0}")]
     Minecraft(String),

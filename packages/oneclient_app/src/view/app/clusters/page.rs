@@ -53,16 +53,14 @@ pub(crate) enum Filter {
     OneClient,
     Custom,
     Modpacks,
-    Orbit,
 }
 
 impl Filter {
-    pub(crate) const ALL: [Filter; 5] = [
+    pub(crate) const ALL: [Filter; 4] = [
         Filter::All,
         Filter::OneClient,
         Filter::Custom,
         Filter::Modpacks,
-        Filter::Orbit,
     ];
 
     pub(crate) fn shows(self, section: Filter) -> bool {
@@ -70,9 +68,7 @@ impl Filter {
     }
 
     pub(crate) fn of(cluster: &Cluster) -> Self {
-        if cluster.kind == oneclient_core::clusters::ClusterKind::Orbit {
-            Filter::Orbit
-        } else if !cluster.is_isolated() {
+        if !cluster.is_isolated() {
             Filter::OneClient
         } else if cluster.linked_modpack_hash.is_some() {
             Filter::Modpacks
@@ -87,7 +83,6 @@ impl Filter {
             Filter::OneClient => "OneClient",
             Filter::Custom => t("oneclient.clusters.page.filter.custom"),
             Filter::Modpacks => t("oneclient.clusters.page.filter.modpacks"),
-            Filter::Orbit => t("oneclient.clusters.page.filter.orbit"),
         }
     }
 }
@@ -250,11 +245,8 @@ impl Component for Clusters {
             _ => None,
         };
 
-        let (orbit, rest): (Vec<&Cluster>, Vec<&Cluster>) = instances
+        let (packs, custom): (Vec<&Cluster>, Vec<&Cluster>) = instances
             .iter()
-            .partition(|c| c.kind == oneclient_core::clusters::ClusterKind::Orbit);
-        let (packs, custom): (Vec<&Cluster>, Vec<&Cluster>) = rest
-            .into_iter()
             .partition(|c| c.linked_modpack_hash.is_some());
 
         let body_w = *body_width.read();
@@ -301,9 +293,6 @@ impl Component for Clusters {
         let shown_packs = shown(&packs, sort_by, |c| {
             active_filter.shows(Filter::Modpacks) && matches(c)
         });
-        let shown_orbit = shown(&orbit, sort_by, |c| {
-            active_filter.shows(Filter::Orbit) && matches(c)
-        });
 
         let available_loaders = loader_options(&clusters);
         let filters = rect()
@@ -312,10 +301,8 @@ impl Component for Clusters {
             .child(filter_menu(&available_loaders, loaders, sort))
             .child(layout_toggle(layout))
             .into_element();
-        let nothing_shown = shown_lines.is_empty()
-            && shown_custom.is_empty()
-            && shown_packs.is_empty()
-            && shown_orbit.is_empty();
+        let nothing_shown =
+            shown_lines.is_empty() && shown_custom.is_empty() && shown_packs.is_empty();
 
         let tabs = Filter::ALL.map(|value| {
             TabItem::new(value.label(), active_filter == value).on_press(move |_| filter.set(value))
@@ -464,11 +451,6 @@ impl Component for Clusters {
                                                 t("oneclient.clusters.page.section.modpacks"),
                                                 t("oneclient.clusters.page.section.modpacks_caption"),
                                                 &shown_packs,
-                                            ),
-                                            (
-                                                t("oneclient.clusters.page.section.orbit"),
-                                                t("oneclient.clusters.page.section.orbit_caption"),
-                                                &shown_orbit,
                                             ),
                                         ]
                                         .into_iter()

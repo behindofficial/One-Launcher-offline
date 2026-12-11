@@ -82,7 +82,10 @@ pub fn body(wizard: Wizard, picks: &Picks) -> Element {
         .key(key)
         .width(Size::fill())
         .height(
-            if matches!(picks.step, Step::Folder | Step::Version | Step::Import) {
+            if matches!(
+                picks.step,
+                Step::Folder | Step::Version | Step::Import
+            ) {
                 Size::fill()
             } else {
                 Size::auto()
@@ -124,14 +127,6 @@ fn type_step(mut wizard: Wizard, picks: &Picks) -> Element {
             t("oneclient.clusters.instance.steps.type.import.title"),
             None,
             t("oneclient.clusters.instance.steps.type.import.blurb"),
-            t("oneclient.clusters.instance.steps.own_folder"),
-        ),
-        (
-            TypeChoice::Orbit,
-            IconType::DownloadCloud02,
-            t("oneclient.clusters.instance.steps.type.orbit.title"),
-            None,
-            t("oneclient.clusters.instance.steps.type.orbit.blurb"),
             t("oneclient.clusters.instance.steps.own_folder"),
         ),
     ];

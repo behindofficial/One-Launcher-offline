@@ -363,18 +363,6 @@ async fn install_cluster(
 
     let natives_mode = crate::game::natives::natives_mode(state, &version_info.id, None);
 
-    let orbit = cluster.kind == oneclient_cluster::ClusterKind::Orbit;
-    if orbit {
-        // Orbit-style standalone vanilla download (no mods, no bundles).
-        oneclient_mc::orbit_install::install_vanilla(
-            &state.services.mc(),
-            progress,
-            &mc_version,
-            force,
-        )
-        .await?;
-    }
-
     download_minecraft(
         &state.services.mc(),
         progress,

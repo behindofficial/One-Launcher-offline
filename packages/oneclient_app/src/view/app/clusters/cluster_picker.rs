@@ -167,7 +167,6 @@ impl Component for ClusterPickerModal {
                 Filter::Modpacks,
                 t("oneclient.clusters.picker.caption.modpacks"),
             ),
-            (Filter::Orbit, t("oneclient.clusters.picker.caption.orbit")),
         ] {
             if !current.shows(section) {
                 continue;

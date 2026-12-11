@@ -22,7 +22,6 @@ mod download;
 mod error;
 mod install;
 mod manifest;
-pub mod orbit_install;
 mod profile;
 mod rules;
 

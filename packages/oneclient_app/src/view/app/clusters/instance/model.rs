@@ -47,7 +47,6 @@ pub enum TypeChoice {
     Scratch,
     Modpack,
     Import,
-    Orbit,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -217,11 +216,14 @@ const ONECLIENT_STEPS: [Step; 5] = [
     Step::Customize,
 ];
 const SCRATCH_STEPS: [Step; 4] = [Step::Type, Step::Version, Step::Loader, Step::Customize];
-const ORBIT_STEPS: [Step; 3] = [Step::Type, Step::Version, Step::Customize];
 const MODPACK_STEPS: [Step; 2] = [Step::Type, Step::Modpack];
 const MODPACK_FILE_STEPS: [Step; 3] = [Step::Type, Step::Modpack, Step::ImportMode];
-const MODPACK_IMPROVE_STEPS: [Step; 4] =
-    [Step::Type, Step::Modpack, Step::ImportMode, Step::Bundles];
+const MODPACK_IMPROVE_STEPS: [Step; 4] = [
+    Step::Type,
+    Step::Modpack,
+    Step::ImportMode,
+    Step::Bundles,
+];
 const IMPORT_FILE_STEPS: [Step; 2] = [Step::Type, Step::ImportSource];
 const IMPORT_STEPS: [Step; 4] = [
     Step::Type,
@@ -250,7 +252,6 @@ pub fn step_order(
     match (choice, source, mode) {
         (TypeChoice::OneClient, _, _) => &ONECLIENT_STEPS,
         (TypeChoice::Scratch, _, _) => &SCRATCH_STEPS,
-        (TypeChoice::Orbit, _, _) => &ORBIT_STEPS,
         (TypeChoice::Modpack, _, mode) => match (origin, mode) {
             (ModpackOrigin::Browse, _) => &MODPACK_STEPS,
             (ModpackOrigin::File, ImportMode::AsIs) => &MODPACK_FILE_STEPS,
@@ -387,7 +388,8 @@ mod tests {
             Some(GameLoader::Ornithe)
         );
         assert_eq!(
-            LoaderChoice::Forge.resolve_exact(&[GameLoader::Forge], Some(GameLoader::Ornithe)),
+            LoaderChoice::Forge
+                .resolve_exact(&[GameLoader::Forge], Some(GameLoader::Ornithe)),
             Some(GameLoader::Forge)
         );
     }

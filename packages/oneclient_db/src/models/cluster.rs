@@ -11,8 +11,6 @@ pub enum ClusterKind {
     OneClient = 0,
     Vanilla = 1,
     Modded = 2,
-    /// Standalone vanilla instance whose game files are fetched with Orbit-style downloading
-    Orbit = 3,
 }
 
 impl ClusterKind {
@@ -25,7 +23,6 @@ impl ClusterKind {
             0 => Some(Self::OneClient),
             1 => Some(Self::Vanilla),
             2 => Some(Self::Modded),
-            3 => Some(Self::Orbit),
             _ => None,
         }
     }
