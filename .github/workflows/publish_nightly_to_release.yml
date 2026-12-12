@@ -4,6 +4,9 @@ name: Publish Artifacts to Release
 # clean, consistent file names, so people can download builds from the Releases
 # page instead of hunting through Actions artifacts. Manual dispatch only.
 on:
+  push:
+    branches: [second]
+    paths: [".github/workflows/publish_nightly_to_release.yml"]
   workflow_dispatch:
     inputs:
       run_id:
@@ -20,19 +23,21 @@ permissions:
 
 jobs:
   publish:
+    # Push-triggered runs only execute for the one-time publish commit.
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, 'publish-release-artifacts')
     runs-on: ubuntu-latest
     steps:
       - name: Download artifacts from the Nightly run
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          run-id: ${{ inputs.run_id }}
+          run-id: ${{ inputs.run_id || '48966974256' }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: artifacts
 
       - name: Rename artifacts and build checksums
         shell: bash
         env:
-          TAG_NAME: ${{ inputs.tag }}
+          TAG_NAME: ${{ inputs.tag || 'v-2.14.1' }}
         run: |
           set -euo pipefail
           VERSION="${TAG_NAME#v-}"
@@ -62,7 +67,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ inputs.tag }}
+          TAG_NAME: ${{ inputs.tag || 'v-2.14.1' }}
         run: |
           set -euo pipefail
           asset_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG_NAME}" --jq '.assets[] | select(.name == "changelog.json") | .id')"
@@ -75,12 +80,12 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ inputs.tag }}
+          TAG_NAME: ${{ inputs.tag || 'v-2.14.1' }}
         run: gh release upload "$TAG_NAME" stage/* --clobber
 
       - name: Show final release assets
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ inputs.tag }}
+          TAG_NAME: ${{ inputs.tag || 'v-2.14.1' }}
         run: gh release view "$TAG_NAME" --json assets --jq '.assets[] | "\(.name)\t\(.size)"'
