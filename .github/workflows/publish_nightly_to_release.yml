@@ -108,11 +108,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ inputs.tag || 'v-2.14.1' }}
-        run: gh release upload "$TAG_NAME" stage/* --clobber
+        run: gh release upload "$TAG_NAME" stage/* --clobber --repo "${GITHUB_REPOSITORY}"
 
       - name: Show final release assets
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ inputs.tag || 'v-2.14.1' }}
-        run: gh release view "$TAG_NAME" --json assets --jq '.assets[] | "\(.name)\t\(.size)"'
+        run: gh release view "$TAG_NAME" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[] | "\(.name)\t\(.size)"'
