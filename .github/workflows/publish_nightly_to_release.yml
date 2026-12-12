@@ -4,9 +4,6 @@ name: Publish Artifacts to Release
 # clean, consistent file names, so people can download builds from the Releases
 # page instead of hunting through Actions artifacts. Manual dispatch only.
 on:
-  push:
-    branches: [second]
-    paths: [".github/workflows/publish_nightly_to_release.yml"]
   workflow_dispatch:
     inputs:
       run_id:
@@ -23,8 +20,6 @@ permissions:
 
 jobs:
   publish:
-    # Push-triggered runs only execute for the one-time publish commit.
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, 'publish-release-artifacts')
     runs-on: ubuntu-latest
     steps:
       # Sequential API downloads, with pauses between files: fetching all of a
@@ -35,7 +30,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RUN_ID: ${{ inputs.run_id || '48966974256' }}
+          RUN_ID: ${{ inputs.run_id }}
         run: |
           set -euo pipefail
           mkdir -p artifacts
@@ -64,7 +59,7 @@ jobs:
       - name: Rename artifacts and build checksums
         shell: bash
         env:
-          TAG_NAME: ${{ inputs.tag || 'v-2.14.1' }}
+          TAG_NAME: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           VERSION="${TAG_NAME#v-}"
@@ -94,7 +89,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ inputs.tag || 'v-2.14.1' }}
+          TAG_NAME: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           asset_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG_NAME}" --jq '.assets[] | select(.name == "changelog.json") | .id')"
@@ -107,12 +102,12 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ inputs.tag || 'v-2.14.1' }}
+          TAG_NAME: ${{ inputs.tag }}
         run: gh release upload "$TAG_NAME" stage/* --clobber --repo "${GITHUB_REPOSITORY}"
 
       - name: Show final release assets
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ inputs.tag || 'v-2.14.1' }}
+          TAG_NAME: ${{ inputs.tag }}
         run: gh release view "$TAG_NAME" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[] | "\(.name)\t\(.size)"'
