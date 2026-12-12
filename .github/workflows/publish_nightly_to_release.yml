@@ -27,12 +27,39 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, 'publish-release-artifacts')
     runs-on: ubuntu-latest
     steps:
+      # Sequential API downloads, with pauses between files: fetching all of a
+      # run's artifacts in parallel gets every connection reset by the blob
+      # store ("failed after 5 retries"), and these artifacts are uploaded
+      # uncompressed (archive: false), so they must not be treated as zips.
       - name: Download artifacts from the Nightly run
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          run-id: ${{ inputs.run_id || '48966974256' }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ inputs.run_id || '48966974256' }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts?per_page=100" \
+            --jq '.artifacts[] | "\(.id) \(.name)"' | while read -r id name; do
+              echo "Downloading ${name} (${id})"
+              ok=0
+              for attempt in 1 2 3; do
+                if curl -fsSL --retry 3 --retry-delay 10 \
+                     -H "Authorization: Bearer ${GH_TOKEN}" \
+                     -H "Accept: application/vnd.github+json" \
+                     "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" \
+                     -o "artifacts/${name}"; then
+                  ok=1
+                  break
+                fi
+                echo "attempt ${attempt} failed, waiting before retry"
+                sleep 20
+              done
+              [ "$ok" = "1" ] || { echo "::error::failed to download ${name}"; exit 1; }
+              ls -la "artifacts/${name}"
+              sleep 5
+            done
+          ls -la artifacts
 
       - name: Rename artifacts and build checksums
         shell: bash
