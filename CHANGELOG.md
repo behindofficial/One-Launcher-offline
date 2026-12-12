@@ -1,3 +1,14 @@
+## Unreleased
+
+### Features
+
+- Added an offline wardrobe with local skins, capes and outfits for offline accounts, applied at launch by a built-in Java agent by [itsnasif](https://github.com/itsnasif)
+- Added an offline username availability check and a Load Skin preview (official skin and cape) when adding an offline account by [itsnasif](https://github.com/itsnasif)
+
+### Performance
+
+- The release binary is roughly half the size: the release profile now uses fat LTO with a single codegen unit by [itsnasif](https://github.com/itsnasif)
+
 ## 2.14.1 (2026-12-04)
 
 ### Fixes
