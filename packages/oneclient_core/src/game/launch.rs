@@ -504,6 +504,13 @@ async fn start(
     )
     .await?;
 
+    let local_skin = crate::local_skin::launch_files(account).await?;
+    if let Some(appearance) = &local_skin {
+        let jar = &appearance.jar;
+        classpaths.push(if cfg!(windows) { ';' } else { ':' });
+        classpaths.push_str(&jar.to_string_lossy());
+    }
+
     let mut jvm_args = arguments::java_arguments(
         arg_map.get(&ArgumentType::Jvm).map(Vec::as_slice),
         &natives,
@@ -517,6 +524,30 @@ async fn start(
         &java.os_arch,
         java.major,
     )?;
+
+    if let Some(appearance) = local_skin {
+        let jar = appearance.jar;
+        let slim = appearance.slim;
+        jvm_args.push(format!("-javaagent:{}", jar.display()));
+        jvm_args.push("-Doneforall.localSkin.offlineAccount=true".into());
+        if let Some(skin) = appearance.skin {
+            jvm_args.push(format!("-Doneforall.localSkin.path={}", skin.display()));
+        }
+        if let Some(cape) = appearance.cape {
+            jvm_args.push(format!("-Doneforall.localSkin.cape={}", cape.display()));
+        }
+        jvm_args.push(format!("-Doneforall.localSkin.slim={slim}"));
+        jvm_args.push(format!("-Doneforall.localSkin.uuid={}", account.id));
+        jvm_args.push(format!(
+            "-Doneforall.localSkin.username={}",
+            account.username
+        ));
+        jvm_args.push(format!(
+            "-Doneforall.localSkin.ornithe189={}",
+            cluster.mc_version == "1.8.9"
+                && cluster.mc_loader == oneclient_common::GameLoader::Ornithe
+        ));
+    }
 
     let mods_dir = paths::cluster_mods_dir(&cluster.folder_name)?;
     if let Some(arg) = crate::game::mods_folder_argument(

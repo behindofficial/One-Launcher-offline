@@ -7,6 +7,7 @@ mod diagnostics;
 mod error;
 mod msa;
 mod offline;
+mod online_username;
 mod service;
 mod store;
 
@@ -18,5 +19,6 @@ pub use diagnostics::{AuthErrorGuidance, AuthErrorSample, diagnose_auth_error, p
 pub use error::{AuthError, AuthResult, MinecraftAuthError, MinecraftAuthStep};
 pub use msa::PendingBrowserLogin;
 pub use offline::{offline_account, offline_uuid, validate_offline_username};
+pub use online_username::{lookup_online_profile, lookup_online_username};
 pub use service::{AuthService, MICROSOFT_LOGIN_PROGRESS};
 pub use store::CredentialsStore;

@@ -351,3 +351,5 @@ pub fn use_microsoft_login_status() -> Option<LoginProgress> {
         .microsoft_login
         .clone()
 }
+
+pub use queries::{use_local_wardrobe, use_player_profile_when, use_player_skin_when};
