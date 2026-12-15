@@ -23,9 +23,9 @@ use oneclient_net::NetworkFailure;
 
 /// Asset objects are tiny (median ~10 KiB) and latency-bound so throughput
 /// scales with how many are in flight not with bandwidth
-const ASSET_DOWNLOAD_CONCURRENCY: usize = 16;
+const ASSET_DOWNLOAD_CONCURRENCY: usize = 32;
 /// Libraries are larger and fewer less fan-out is needed to saturate the link
-const LIBRARY_DOWNLOAD_CONCURRENCY: usize = 8;
+const LIBRARY_DOWNLOAD_CONCURRENCY: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativesMode {
@@ -227,7 +227,7 @@ fn native_download_size(lib: &Library, java_arch: &str) -> u64 {
     native_download(lib, java_arch).map_or(0, |native| u64::from(native.size))
 }
 
-const NATIVES_RECEIPTS: &str = ".extracted";
+pub const NATIVES_RECEIPTS: &str = ".extracted";
 
 fn natives_receipt(natives_dir: &Path, lib: &Library) -> PathBuf {
     natives_dir
@@ -263,7 +263,7 @@ const NATIVE_SUFFIXES: &[&str] = if cfg!(windows) {
     &[".so"]
 };
 
-fn is_native_file(name: &str) -> bool {
+pub fn is_native_file(name: &str) -> bool {
     NATIVE_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
 }
 
@@ -1153,7 +1153,7 @@ pub async fn download_assets(
     let requester = ctx.net.clone();
     let events = ctx.events.clone();
     let progress = progress.clone();
-    let mut requests = stream::iter(assets.into_iter().map(|(name, asset)| {
+    let requests = stream::iter(assets.into_iter().map(|(name, asset)| {
         let dir = dir.clone();
         let requester = requester.clone();
         let events = events.clone();
@@ -1179,17 +1179,12 @@ pub async fn download_assets(
             .await
         }
     }))
-    .buffer_unordered(ASSET_DOWNLOAD_CONCURRENCY);
+    .buffer_unordered(ASSET_DOWNLOAD_CONCURRENCY)
+    .collect::<Vec<_>>();
 
     let mut failed = FailedAssets::default();
-    while let Some(res) = requests.next().await {
+    for res in requests.await {
         if let Err(err) = res {
-            // A cancel abandons the fan-out instead of being counted as one
-            // more unreachable file among four thousand.
-            if err.is_cancelled() {
-                tracing::info!("asset download cancelled by the user");
-                return Err(err);
-            }
             tracing::error!("failed to download asset: {err:?}");
             failed.record(&err);
         }
@@ -1535,7 +1530,7 @@ pub async fn download_libraries(
 
     let started = std::time::Instant::now();
     let count = libraries.len();
-    let mut requests = stream::iter(libraries.into_iter().map(|planned| {
+    let requests = stream::iter(libraries.into_iter().map(|planned| {
         let PlannedLibrary {
             library: lib,
             artifact: wants_artifact,
@@ -1642,17 +1637,12 @@ pub async fn download_libraries(
             Ok::<(), McError>(())
         }
     }))
-    .buffer_unordered(LIBRARY_DOWNLOAD_CONCURRENCY);
+    .buffer_unordered(LIBRARY_DOWNLOAD_CONCURRENCY)
+    .collect::<Vec<_>>();
 
     let mut failed = 0;
-    while let Some(res) = requests.next().await {
+    for res in requests.await {
         if let Err(err) = res {
-            // Same as assets: a cancel stops the fan-out instead of counting
-            // itself as a failed library.
-            if err.is_cancelled() {
-                tracing::info!("library download cancelled by the user");
-                return Err(err);
-            }
             tracing::error!("failed to download library: {err:?}");
             failed += 1;
         }

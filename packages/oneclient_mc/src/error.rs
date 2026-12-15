@@ -105,10 +105,4 @@ impl McError {
             _ => None,
         }
     }
-
-    /// The user pressed cancel rather than anything going wrong
-    #[must_use]
-    pub fn is_cancelled(&self) -> bool {
-        matches!(self, Self::Request(oneclient_net::RequestError::Cancelled))
-    }
 }

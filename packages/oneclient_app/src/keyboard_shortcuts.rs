@@ -6,7 +6,7 @@ use freya::prelude::*;
 pub enum AppShortcut {
     /// Ctrl/Cmd+,
     OpenSettings,
-    /// Ctrl/Cmd+F or Ctrl/Cmd+L
+    /// Ctrl/Cmd+F Ctrl/Cmd+K or Ctrl/Cmd+L
     FocusSearch,
 }
 
@@ -35,12 +35,13 @@ pub fn app_shortcut(
     let typed = typed.or(match code {
         Code::Comma => Some(','),
         Code::KeyF => Some('f'),
+        Code::KeyK => Some('k'),
         Code::KeyL => Some('l'),
         _ => None,
     })?;
     match typed {
         ',' => Some(AppShortcut::OpenSettings),
-        'f' | 'l' => Some(AppShortcut::FocusSearch),
+        'f' | 'k' | 'l' => Some(AppShortcut::FocusSearch),
         _ => None,
     }
 }
@@ -69,12 +70,10 @@ mod tests {
         for (key, code, shortcut) in [
             (",", Code::Comma, AppShortcut::OpenSettings),
             ("f", Code::KeyF, AppShortcut::FocusSearch),
+            ("k", Code::KeyK, AppShortcut::FocusSearch),
             ("L", Code::KeyL, AppShortcut::FocusSearch),
         ] {
-            assert_eq!(
-                mac(ch(key), code, CMD | Modifiers::CAPS_LOCK),
-                Some(shortcut)
-            );
+            assert_eq!(mac(ch(key), code, CMD | Modifiers::CAPS_LOCK), Some(shortcut));
             assert_eq!(pc(ch(key), code, CTRL), Some(shortcut));
             assert_eq!(mac(ch(key), code, CTRL), None);
             assert_eq!(pc(ch(key), code, CTRL | Modifiers::ALT), None);

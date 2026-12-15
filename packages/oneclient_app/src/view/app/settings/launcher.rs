@@ -34,11 +34,6 @@ impl Component for SettingsLauncher {
             move || v
         });
 
-        let auto_update = use_state({
-            let v = settings.auto_update;
-            move || v
-        });
-
         let crash_reporting = use_state({
             let v = settings.crash_reporting;
             move || v
@@ -72,7 +67,6 @@ impl Component for SettingsLauncher {
         let mut first = use_state(|| true);
         use_side_effect(move || {
             let discord = *discord_rpc.read();
-            let updates = *auto_update.read();
             let crash = *crash_reporting.read();
             let maximized = *start_maximized.read();
             let background = *run_in_background.read();
@@ -85,7 +79,6 @@ impl Component for SettingsLauncher {
             }
             dispatch.edit_settings(|next| {
                 next.discord_enabled = discord;
-                next.auto_update = updates;
                 next.crash_reporting = crash;
                 next.start_maximized = maximized;
                 next.run_in_background = background;
@@ -118,12 +111,6 @@ impl Component for SettingsLauncher {
                 t("oneclient.settings.launcher.discord_rpc.title"),
                 t("oneclient.settings.launcher.discord_rpc.description"),
                 resettable(toggle(discord_rpc), discord_rpc, defaults.discord_enabled),
-            ))
-            .child(settings_row(
-                IconType::DownloadCloud02,
-                t("oneclient.settings.launcher.auto_update.title"),
-                t("oneclient.settings.launcher.auto_update.description"),
-                resettable(toggle(auto_update), auto_update, defaults.auto_update),
             ))
             .child(settings_row(
                 IconType::AlertTriangle,
@@ -222,11 +209,7 @@ fn launch_behaviour_field(mut selected: State<LaunchBehaviour>) -> impl IntoElem
 fn close_behaviour_field(mut background: State<bool>) -> impl IntoElement {
     let exit = t("oneclient.settings.launcher.close_behaviour.exit");
     let to_background = t("oneclient.settings.launcher.close_behaviour.background");
-    let current = if *background.read() {
-        to_background
-    } else {
-        exit
-    };
+    let current = if *background.read() { to_background } else { exit };
 
     Dropdown::new(current, vec![exit.to_string(), to_background.to_string()])
         .width(Size::px(220.))

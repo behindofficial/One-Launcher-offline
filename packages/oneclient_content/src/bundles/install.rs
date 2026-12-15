@@ -6,8 +6,8 @@ use oneclient_db::dao::applied_migration as migration_dao;
 use oneclient_db::dao::artifact as artifact_dao;
 use oneclient_db::dao::cluster_bisect as bisect_dao;
 use oneclient_db::dao::cluster_bundle as bundle_dao;
-use oneclient_db::models::OverrideType;
 use oneclient_db::models::{ClusterArtifactRow, ClusterRow};
+use oneclient_db::models::OverrideType;
 
 use crate::bundles::error::BundleError;
 use crate::bundles::manager::BundlesManager;
@@ -450,21 +450,6 @@ pub(crate) async fn prefetch_bundle_file(
             version_id,
             sha1,
         } => {
-            let normalized = polyio::normalize_hash(sha1);
-            if cached_copy_intact(&normalized, ctx).await
-                && artifact_dao::get_provider_release(
-                    &ctx.db,
-                    *provider as i64,
-                    project_id,
-                    version_id,
-                )
-                .await
-                .ok()
-                .flatten()
-                .is_some()
-            {
-                return Ok(());
-            }
             let project = crate::packages::cached_project_detail(
                 ctx,
                 *provider,
@@ -601,34 +586,6 @@ async fn clear_reconciler_disables(
     Ok(())
 }
 
-const STALE_DISABLE_REPAIR: &str = "clear-disables-left-on-live-bundle-content";
-
-async fn clear_stale_disables(cluster_id: i64, ctx: &ContentCtx) -> ContentResult<()> {
-    let id = format!("{STALE_DISABLE_REPAIR}:{cluster_id}");
-    if migration_dao::is_applied(&ctx.db, &id).await? {
-        return Ok(());
-    }
-
-    let tracked = bundle_dao::list_bundle_tracked(&ctx.db, cluster_id).await?;
-    let overrides = bundle_dao::list_overrides(&ctx.db, cluster_id).await?;
-    let stale = stale_disables(&tracked, &overrides);
-
-    for (bundle_name, package_id) in &stale {
-        bundle_dao::remove_override(&ctx.db, cluster_id, bundle_name, package_id).await?;
-    }
-
-    if !stale.is_empty() {
-        tracing::info!(
-            cluster_id,
-            cleared = stale.len(),
-            "cleared disabled overrides left on bundle content that is switched on"
-        );
-    }
-
-    migration_dao::mark_applied(&ctx.db, &id).await?;
-    Ok(())
-}
-
 async fn restore_needed_hidden_libraries(
     cluster_id: i64,
     archives: &[BundleArchive],
@@ -705,6 +662,34 @@ async fn restore_needed_hidden_libraries(
         );
     }
 
+    Ok(())
+}
+
+const STALE_DISABLE_REPAIR: &str = "clear-disables-left-on-live-bundle-content";
+
+async fn clear_stale_disables(cluster_id: i64, ctx: &ContentCtx) -> ContentResult<()> {
+    let id = format!("{STALE_DISABLE_REPAIR}:{cluster_id}");
+    if migration_dao::is_applied(&ctx.db, &id).await? {
+        return Ok(());
+    }
+
+    let tracked = bundle_dao::list_bundle_tracked(&ctx.db, cluster_id).await?;
+    let overrides = bundle_dao::list_overrides(&ctx.db, cluster_id).await?;
+    let stale = stale_disables(&tracked, &overrides);
+
+    for (bundle_name, package_id) in &stale {
+        bundle_dao::remove_override(&ctx.db, cluster_id, bundle_name, package_id).await?;
+    }
+
+    if !stale.is_empty() {
+        tracing::info!(
+            cluster_id,
+            cleared = stale.len(),
+            "cleared disabled overrides left on bundle content that is switched on"
+        );
+    }
+
+    migration_dao::mark_applied(&ctx.db, &id).await?;
     Ok(())
 }
 
@@ -1667,7 +1652,6 @@ pub async fn install_cluster_bundles(
             "installed bundle files"
         );
     }
-
     restore_needed_hidden_libraries(cluster_id, &archives, ctx).await
 }
 
@@ -1842,12 +1826,10 @@ pub async fn can_undo_artifact(
     added_at: &str,
     ctx: &ContentCtx,
 ) -> ContentResult<bool> {
-    Ok(
-        artifact_dao::matches_manual_artifact_link(&ctx.db, cluster_id, hash, added_at).await?
-            && clusters_sharing_artifact(cluster_id, hash, ctx)
-                .await?
-                .is_none_or(|count| count <= 1),
-    )
+    Ok(artifact_dao::matches_manual_artifact_link(&ctx.db, cluster_id, hash, added_at).await?
+        && clusters_sharing_artifact(cluster_id, hash, ctx)
+            .await?
+            .is_none_or(|count| count <= 1))
 }
 
 /// The caller holds the exclusive package mutation guard through planning and
@@ -1871,8 +1853,7 @@ pub async fn detach_undo_artifacts(
                 staged.stage(&cluster, &link, content_type, ctx).await?;
             }
             ContentResult::Ok(())
-        }
-        .await;
+        }.await;
         if let Err(err) = prepared {
             staged.rollback().await;
             return Err(err);

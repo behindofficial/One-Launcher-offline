@@ -339,6 +339,7 @@ fn hero(
                             rect()
                                 .horizontal()
                                 .width(Size::fill())
+                                .content(Content::Flex)
                                 .cross_align(Alignment::Center)
                                 .spacing(8.)
                                 .child(

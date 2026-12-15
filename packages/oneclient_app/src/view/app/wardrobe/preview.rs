@@ -354,8 +354,7 @@ impl Component for PreviewPanel {
         };
 
         let show_back = matches!(picked, Some(Selection::MojangCape(_)))
-            || owned.is_some_and(|group| BACK_VIEW_TYPES.contains(&group.kind))
-            || (picked.is_none() && matches!(self.section, Section::Cosmetics | Section::Capes));
+            || owned.is_some_and(|group| BACK_VIEW_TYPES.contains(&group.kind));
 
         let variants = owned
             .map(|group| (group, variant_options(group)))

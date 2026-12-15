@@ -951,8 +951,6 @@ pub async fn install_shared_content(
     ctx: &ContentCtx,
 ) -> ContentResult<ModpackInstallReport> {
     let _mutation = crate::packages::package_mutation_guard().await;
-    // See `install_modpack`: held so a cancel survives between download batches.
-    let _download_session = oneclient_net::register_download();
     let cluster = PackageStore::get_cluster(cluster_id, ctx).await?;
     let linked_before: HashSet<String> = PackageStore::list_linked_artifacts(cluster_id, ctx)
         .await?
@@ -988,22 +986,20 @@ pub async fn install_shared_content(
     });
 
     let cluster_ref = &cluster;
-    let mut results = futures_util::stream::iter(downloads.into_iter().map(|file| async move {
+    let results = futures_util::stream::iter(downloads.into_iter().map(|file| async move {
         let result = download_and_link(&file, cluster_ref, progress, ctx).await;
         (file, result)
     }))
-    .buffer_unordered(DOWNLOAD_CONCURRENCY);
+    .buffer_unordered(DOWNLOAD_CONCURRENCY)
+    .collect::<Vec<_>>()
+    .await;
 
     let mut stored = Vec::new();
-    while let Some((file, result)) = results.next().await {
+    for (file, result) in results {
         match result {
             Ok(row) => {
                 stored.push((row, file.content_type));
                 report.installed += 1;
-            }
-            Err(err) if err.is_cancelled() => {
-                tracing::info!(file = %file.name, "shared content install cancelled by the user");
-                return Err(err);
             }
             Err(err) => {
                 tracing::warn!(file = %file.name, error = %err, "failed to install a shared file");

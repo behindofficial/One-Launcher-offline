@@ -84,6 +84,9 @@ impl LauncherState {
         services.requester.set_config(net_config);
         let auth =
             Arc::new(AuthService::load(services.requester.clone(), services.events.clone()).await?);
+        for account in auth.list_accounts().await {
+            oneclient_cluster::logs::censor_username(&account.username);
+        }
         let java = JavaService::new(
             std::sync::Arc::new(crate::java_store::SqlJavaStore::new(services.db.clone())),
             services.requester.clone(),
@@ -172,11 +175,7 @@ pub fn run_startup_tasks(state: &Arc<LauncherState>) {
             tracing::warn!("could not record new versions for migration: {err:#}");
         }
         if let Err(err) = bundles_res {
-            if err.is_cancelled() {
-                tracing::info!("bundle catalog sync cancelled");
-            } else {
-                tracing::error!("bundle catalog sync failed: {err:#}");
-            }
+            tracing::error!("bundle catalog sync failed: {err:#}");
         }
         if background.bundles.is_incomplete() {
             tokio::spawn(retry_bundle_sync(Arc::clone(&background)));

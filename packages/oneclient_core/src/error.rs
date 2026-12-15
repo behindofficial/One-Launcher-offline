@@ -107,30 +107,11 @@ impl LauncherError {
     /// A dialog the user backed out of rather than anything that went wrong
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
-        if self.is_login_cancelled()
+        self.is_login_cancelled()
             || matches!(
                 self,
                 LauncherError::JavaError(oneclient_java::JavaError::Cancelled)
             )
-        {
-            return true;
-        }
-
-        // A cancelled transfer surfaces as `RequestError::Cancelled` directly or
-        // wrapped in `McError` depending on which layer noticed it first, so the
-        // whole source chain is walked rather than matching one arm.
-        let mut source: Option<&(dyn std::error::Error + 'static)> = Some(self);
-        while let Some(err) = source {
-            if matches!(
-                err.downcast_ref::<oneclient_net::RequestError>(),
-                Some(oneclient_net::RequestError::Cancelled)
-            ) {
-                return true;
-            }
-            source = err.source();
-        }
-
-        false
     }
 
     /// Whether the install is missing pieces and so is worth repairing
@@ -167,6 +148,24 @@ impl SentryExclusion for LauncherError {
             LauncherError::RequestError(e) => e.is_transient(),
             LauncherError::JavaError(e) => e.is_transient(),
             _ => false,
+        }
+    }
+}
+
+impl SentryExclusion for oneclient_polyplus::PlusError {
+    fn is_sentry_excluded(&self) -> bool {
+        use oneclient_polyplus::PlusError;
+
+        match self {
+            PlusError::Reqwest(e) => e.is_sentry_excluded(),
+            PlusError::Request(e) => e.is_transient(),
+            _ => matches!(
+                self,
+                PlusError::NoAccount
+                    | PlusError::OfflineAccount
+                    | PlusError::ConsentRequired
+                    | PlusError::NotConnected
+            ),
         }
     }
 }
@@ -299,5 +298,17 @@ mod tests {
 
         assert!(!LauncherError::NotInitialized.indicates_missing_files());
         assert!(!LauncherError::Minecraft("bad manifest".into()).indicates_missing_files());
+    }
+
+    #[test]
+    fn signed_out_and_offline_chat_states_stay_out_of_sentry() {
+        use oneclient_auth::AuthError;
+        use oneclient_polyplus::PlusError;
+
+        assert!(PlusError::NoAccount.is_sentry_excluded());
+        assert!(PlusError::OfflineAccount.is_sentry_excluded());
+        assert!(PlusError::NotConnected.is_sentry_excluded());
+        assert!(PlusError::Auth(AuthError::OfflineRequiresMicrosoft).is_sentry_excluded());
+        assert!(!PlusError::Client("boom".into()).is_sentry_excluded());
     }
 }

@@ -14,7 +14,6 @@ use crate::i18n::{t, tf};
 use crate::routes::Route;
 use crate::theme::{colors, rounded, text_size};
 use crate::ui::{border_all_color, centered_note, fixed_grid};
-use crate::utils::bundle_display_name;
 use crate::view::app::cluster::package_manager::make_row;
 use crate::view::app::{
     BUNDLE_CARD_H, BUNDLE_COLUMNS, CellCard, bundle_blurb, cell_card, file_keys, package_names,
@@ -142,7 +141,7 @@ fn bundle_groups(clusters: &[ClusterBundles]) -> Vec<BundleGroup> {
     let mut groups: Vec<BundleGroup> = Vec::new();
     for cb in clusters {
         for archive in &cb.archives {
-            let name = bundle_display_name(archive);
+            let name = archive.display_name();
             let member = (
                 cb.cluster.id,
                 cb.cluster.mc_version.clone(),

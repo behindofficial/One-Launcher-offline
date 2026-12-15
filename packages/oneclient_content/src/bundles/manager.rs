@@ -95,8 +95,7 @@ impl BundlesManager {
     #[tracing::instrument(skip_all)]
     pub async fn sync(self: &Arc<Self>, ctx: &ContentCtx) -> ContentResult<bool> {
         let synced = self.sync_catalog(ctx).await;
-        self.incomplete
-            .store(!matches!(synced, Ok(Some(_))), Ordering::Release);
+        self.incomplete.store(!matches!(synced, Ok(Some(_))), Ordering::Release);
         Ok(synced?.unwrap_or(false))
     }
 
@@ -161,7 +160,6 @@ impl BundlesManager {
             let archive = archive_file_name(entry, &entries);
             match Self::stage_bundle(entry, &archive, ctx, &bundles_root).await {
                 Ok(bundle) => staged.push(bundle),
-                Err(err) if err.is_cancelled() => return Err(err),
                 Err(err) => {
                     staged_all = false;
                     tracing::warn!(
@@ -371,11 +369,7 @@ impl BundlesManager {
     async fn fetch_manifest(ctx: &ContentCtx) -> ContentResult<Option<FetchedManifest>> {
         let manifest_path = paths::bundles_dir()?.join("metadata.json");
         let config = ctx.net.config();
-        let channel = if config.nightly_bundles {
-            "nightly"
-        } else {
-            "stable"
-        };
+        let channel = if config.nightly_bundles { "nightly" } else { "stable" };
         // One cache file for both channels: a switch sends the other channel's
         // ETag, misses, and resyncs the catalog onto the new channel's paths
         let url = format!(
@@ -494,10 +488,6 @@ async fn download_bundle_if_needed(
 
 fn map_request_error(err: RequestError) -> ContentError {
     match err {
-        // Kept as its own variant so `ContentError::is_cancelled` still sees it;
-        // flattening it into `InvalidData` would make the cancel look like an
-        // ordinary download failure above.
-        RequestError::Cancelled => ContentError::Request(RequestError::Cancelled),
         RequestError::DeserializeError {
             source,
             type_name,
