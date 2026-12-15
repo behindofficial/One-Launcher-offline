@@ -37,7 +37,7 @@ pub fn launch_button_state(
     };
     // Block launching while the startup bundle download is still running
     if syncing && state.1 {
-        return (state.0, false);
+        return (t("oneclient.app.launch.syncing"), false);
     }
     state
 }
@@ -69,11 +69,12 @@ pub fn launch_syncing(launcher: &LauncherInit, uses_bundles: bool) -> bool {
 }
 
 pub(crate) use analytics::{analytics_body, analytics_placeholder};
+pub use clusters::{Clusters, ExportInstanceModal};
 pub(crate) use clusters::{
     BUNDLE_CARD_H, BUNDLE_COLUMNS, CellCard, ClusterPickerButton, ClusterPickerModal,
-    CreateInstanceModal, DeleteInstanceModal, bundle_blurb, cell_card, file_keys, package_names,
+    CreateInstanceModal, DeleteInstanceModal, bundle_blurb, cell_card, file_keys,
+    package_names,
 };
-pub use clusters::{Clusters, ExportInstanceModal};
 pub use debug::Debug;
 pub use home::Home;
 pub use stats::Stats;

@@ -343,10 +343,7 @@ async fn deleted_mod_is_not_re_added_by_another_bundle() {
         .unwrap();
     oneclient_core::dev::seed_bundle_archive(
         &state,
-        named_manifest(
-            SHARED_BUNDLE,
-            vec![managed_file(true), newly_shipped_file()],
-        ),
+        named_manifest(SHARED_BUNDLE, vec![managed_file(true), newly_shipped_file()]),
     )
     .await
     .unwrap();
@@ -619,6 +616,11 @@ async fn seed_delisted_bundle(state: &LauncherState) {
 async fn delisted_bundle_content_is_removed() {
     let state = oneclient_core::dev::ephemeral_state().await.unwrap();
     seed_delisted_bundle(&state).await;
+    let mut sibling = manifest(vec![]);
+    sibling.name = "Sibling Bundle".to_string();
+    oneclient_core::dev::seed_bundle_archive(&state, sibling)
+        .await
+        .unwrap();
     let cluster_id = cluster_with_tracked_mod(&state).await;
 
     let check = check_bundle_updates(
@@ -635,6 +637,27 @@ async fn delisted_bundle_content_is_removed() {
         "content exclusive to a bundle the catalog dropped should be removed"
     );
     assert_eq!(check.removals_available[0].package_id, PROJECT_ID);
+}
+
+#[tokio::test]
+async fn retired_version_keeps_its_bundle_content() {
+    let state = oneclient_core::dev::ephemeral_state().await.unwrap();
+    seed_delisted_bundle(&state).await;
+    let cluster_id = cluster_with_tracked_mod(&state).await;
+
+    let check = check_bundle_updates(
+        cluster_id,
+        state.bundles.as_ref(),
+        &state.services.content(),
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        check.removals_available.is_empty(),
+        "a catalog that dropped every bundle for the version must not strip the cluster: {:?}",
+        check.removals_available
+    );
 }
 
 #[tokio::test]
@@ -2929,6 +2952,50 @@ async fn launch_install_stops_waiting_at_the_deadline() {
 }
 
 #[tokio::test]
+async fn launch_install_starts_every_bundle_download_before_the_deadline_cuts_the_wait() {
+    let state = oneclient_core::dev::ephemeral_state().await.unwrap();
+    let stall = Some(std::time::Duration::from_millis(1500));
+    let mut servers = Vec::new();
+    for (name, modulo) in [("Bundle A", 233u32), ("Bundle B", 241)] {
+        let body: Vec<u8> = (0..64 * 1024).map(|i| (i % modulo) as u8).collect();
+        let sha1 = polyio::sha1_bytes(&body);
+        let size = body.len() as u64;
+        let (url, connections) = serve_jar(body, stall).await;
+        let mut file = github_mod_served(&url, &sha1, size);
+        file.path = format!("mods/{name}.jar");
+        if let BundleFileKind::External { file: ext, id, .. } = &mut file.kind {
+            ext.name = format!("{name}.jar");
+            *id = Some(format!("{GITHUB_MOD_ID}-{modulo}"));
+        }
+        seed_bundle_with_pack(&state, named_manifest(name, vec![file])).await;
+        servers.push(connections);
+    }
+    let cluster_id = cluster_with_tracked_mod(&state).await;
+    let ctx = state.services.content();
+
+    let started = std::time::Instant::now();
+    let deadline = Some(started + std::time::Duration::from_millis(300));
+    install_cluster_bundles(cluster_id, state.bundles.as_ref(), None, &ctx, deadline)
+        .await
+        .unwrap();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "took {:?}",
+        started.elapsed()
+    );
+
+    let requested = || servers.iter().all(|c| c.load(Ordering::SeqCst) == 1);
+    let wait_until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !requested() && std::time::Instant::now() < wait_until {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(
+        requested(),
+        "a bundle reached after the deadline must still start its download"
+    );
+}
+
+#[tokio::test]
 async fn first_launch_install_waits_past_the_deadline() {
     let state = oneclient_core::dev::ephemeral_state().await.unwrap();
     let body: Vec<u8> = (0..64 * 1024).map(|i| (i % 193) as u8).collect();
@@ -3202,11 +3269,7 @@ async fn an_offline_sync_stays_incomplete_until_the_server_answers() {
     let state = oneclient_core::dev::ephemeral_state().await.unwrap();
     let mut content = content_serving(
         &state,
-        vec![(
-            "fabric",
-            "/reachable-once.mrpack",
-            mrpack("reachable-once").await,
-        )],
+        vec![("fabric", "/reachable-once.mrpack", mrpack("reachable-once").await)],
     )
     .await;
     assert!(state.bundles.sync(&content).await.unwrap());
@@ -3950,4 +4013,240 @@ async fn turning_a_mod_back_on_does_not_opt_into_a_declined_bundle() {
         .into_iter()
         .any(|o| o.bundle_name == "Declined" && o.override_type == "enabled");
     assert!(!opted_in);
+}
+
+async fn update_switched_off_github_mod(
+    case: &str,
+    user_runs_new_file: bool,
+    other_bundle_drops_it: bool,
+) -> (bool, bool) {
+    let state = oneclient_core::dev::ephemeral_state().await.unwrap();
+    let body: Vec<u8> = format!("github-mod v2 {case}").into_bytes();
+    let sha1 = polyio::sha1_bytes(&body);
+    let size = body.len() as u64;
+    let (url, _) = serve_jar(body.clone(), None).await;
+    seed_bundle_with_pack(&state, manifest(vec![github_mod_served(&url, &sha1, size)])).await;
+    let cluster_id = cluster_with_tracked_mod(&state).await;
+    let db = &state.services.db;
+
+    artifact_dao::insert_artifact(
+        db,
+        GITHUB_OLD_HASH,
+        ContentType::Mod as i64,
+        "artifacts/github-mod.jar",
+        "github-mod.jar",
+        Some(1),
+    )
+    .await
+    .unwrap();
+    artifact_dao::link_cluster_artifact(db, cluster_id, GITHUB_OLD_HASH, "github-mod.jar")
+        .await
+        .unwrap();
+    artifact_dao::update_cluster_artifact(db, cluster_id, GITHUB_OLD_HASH, "github-mod.jar", 0)
+        .await
+        .unwrap();
+    bundle_dao::track_bundle_artifact(
+        db,
+        cluster_id,
+        GITHUB_OLD_HASH,
+        BUNDLE,
+        GITHUB_OLD_HASH,
+        GITHUB_MOD_ID,
+    )
+    .await
+    .unwrap();
+    bundle_dao::save_override(db, cluster_id, BUNDLE, GITHUB_MOD_ID, OverrideType::Disabled)
+        .await
+        .unwrap();
+
+    if user_runs_new_file {
+        let relative = format!("artifacts/own-github-mod-{case}.jar");
+        let path = oneclient_common::paths::data_dir().unwrap().join(&relative);
+        tokio::fs::create_dir_all(path.parent().unwrap()).await.unwrap();
+        tokio::fs::write(&path, &body).await.unwrap();
+        artifact_dao::insert_artifact(
+            db,
+            &sha1,
+            ContentType::Mod as i64,
+            &relative,
+            "github-mod-v2.jar",
+            Some(size as i64),
+        )
+        .await
+        .unwrap();
+        artifact_dao::link_cluster_artifact(db, cluster_id, &sha1, "github-mod-v2.jar")
+            .await
+            .unwrap();
+    }
+
+    if other_bundle_drops_it {
+        let mut other = manifest(vec![]);
+        other.name = "Other Bundle".to_string();
+        seed_bundle_with_pack(&state, other).await;
+        bundle_dao::track_bundle_artifact(
+            db,
+            cluster_id,
+            &sha1,
+            "Other Bundle",
+            &sha1,
+            "old-alias",
+        )
+        .await
+        .unwrap();
+    }
+
+    let result = oneclient_content::bundles::apply_bundle_updates(
+        cluster_id,
+        state.bundles.as_ref(),
+        &state.services.content(),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.updates_applied.len(), 1, "{case}: {result:?}");
+
+    let enabled = artifact_dao::get_cluster_artifact(db, cluster_id, &sha1)
+        .await
+        .unwrap()
+        .expect("the bundle's new file is linked")
+        .enabled
+        != 0;
+    let opt_out_kept = bundle_dao::list_overrides(db, cluster_id)
+        .await
+        .unwrap()
+        .into_iter()
+        .any(|o| o.package_id == GITHUB_MOD_ID && o.override_type == "disabled");
+    (enabled, opt_out_kept)
+}
+
+#[tokio::test]
+async fn a_bundle_update_keeps_the_copy_the_user_already_runs_on() {
+    assert_eq!(
+        update_switched_off_github_mod("own-copy", true, false).await,
+        (true, true)
+    );
+}
+
+#[tokio::test]
+async fn a_bundle_update_of_a_switched_off_mod_arrives_off() {
+    assert_eq!(
+        update_switched_off_github_mod("no-copy", false, false).await,
+        (false, true)
+    );
+}
+
+#[tokio::test]
+async fn a_bundle_update_keeps_the_running_copy_another_bundle_drops() {
+    assert_eq!(
+        update_switched_off_github_mod("dropped-copy", true, true).await,
+        (true, true)
+    );
+}
+
+#[tokio::test]
+async fn the_running_copy_stays_on_through_a_second_bundle_update() {
+    let state = oneclient_core::dev::ephemeral_state().await.unwrap();
+    let v2: Vec<u8> = b"github-mod v2 twice".to_vec();
+    let v2_sha1 = polyio::sha1_bytes(&v2);
+    let (v2_url, _) = serve_jar(v2.clone(), None).await;
+    seed_bundle_with_pack(
+        &state,
+        manifest(vec![github_mod_served(&v2_url, &v2_sha1, v2.len() as u64)]),
+    )
+    .await;
+    let cluster_id = cluster_with_tracked_mod(&state).await;
+    let db = &state.services.db;
+
+    artifact_dao::insert_artifact(
+        db,
+        GITHUB_OLD_HASH,
+        ContentType::Mod as i64,
+        "artifacts/github-mod.jar",
+        "github-mod.jar",
+        Some(1),
+    )
+    .await
+    .unwrap();
+    artifact_dao::link_cluster_artifact(db, cluster_id, GITHUB_OLD_HASH, "github-mod.jar")
+        .await
+        .unwrap();
+    artifact_dao::update_cluster_artifact(db, cluster_id, GITHUB_OLD_HASH, "github-mod.jar", 0)
+        .await
+        .unwrap();
+    bundle_dao::track_bundle_artifact(
+        db,
+        cluster_id,
+        GITHUB_OLD_HASH,
+        BUNDLE,
+        GITHUB_OLD_HASH,
+        GITHUB_MOD_ID,
+    )
+    .await
+    .unwrap();
+    bundle_dao::save_override(
+        db,
+        cluster_id,
+        BUNDLE,
+        GITHUB_MOD_ID,
+        OverrideType::Disabled,
+    )
+    .await
+    .unwrap();
+
+    let relative = "artifacts/own-github-mod-twice.jar";
+    let path = oneclient_common::paths::data_dir().unwrap().join(relative);
+    tokio::fs::create_dir_all(path.parent().unwrap())
+        .await
+        .unwrap();
+    tokio::fs::write(&path, &v2).await.unwrap();
+    artifact_dao::insert_artifact(
+        db,
+        &v2_sha1,
+        ContentType::Mod as i64,
+        relative,
+        "github-mod-v2.jar",
+        Some(v2.len() as i64),
+    )
+    .await
+    .unwrap();
+    artifact_dao::link_cluster_artifact(db, cluster_id, &v2_sha1, "github-mod-v2.jar")
+        .await
+        .unwrap();
+
+    let ctx = state.services.content();
+    let first = oneclient_content::bundles::apply_bundle_updates(
+        cluster_id,
+        state.bundles.as_ref(),
+        &ctx,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(first.updates_applied.len(), 1, "{first:?}");
+
+    let v3: Vec<u8> = b"github-mod v3 twice".to_vec();
+    let v3_sha1 = polyio::sha1_bytes(&v3);
+    let (v3_url, _) = serve_jar(v3.clone(), None).await;
+    seed_bundle_with_pack(
+        &state,
+        manifest(vec![github_mod_served(&v3_url, &v3_sha1, v3.len() as u64)]),
+    )
+    .await;
+    let second = oneclient_content::bundles::apply_bundle_updates(
+        cluster_id,
+        state.bundles.as_ref(),
+        &ctx,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(second.updates_applied.len(), 1, "{second:?}");
+
+    let v3_enabled = artifact_dao::get_cluster_artifact(db, cluster_id, &v3_sha1)
+        .await
+        .unwrap()
+        .expect("the second update is linked")
+        .enabled
+        != 0;
+    assert!(v3_enabled);
 }

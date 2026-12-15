@@ -41,20 +41,8 @@ pub async fn evict_if_unused(hash: &str, ctx: &ContentCtx) -> ContentResult<bool
 #[tracing::instrument(level = "debug", skip(ctx))]
 pub async fn collect_unused_artifacts(ctx: &ContentCtx) -> ContentResult<GcReport> {
     let mut report = GcReport::default();
-    let unused = artifact_dao::list_unused_artifacts(&ctx.db).await?;
-    if unused.is_empty() {
-        return Ok(report);
-    }
 
-    // Keep artifacts still referenced by synced bundle manifests so partial or
-    // timed-out bundle updates stay cached across sessions instead of being
-    // re-downloaded on the next launch.
-    let pinned = bundle_referenced_hashes().await;
-
-    for row in unused {
-        if pinned.contains(&polyio::normalize_hash(&row.hash)) {
-            continue;
-        }
+    for row in artifact_dao::list_unused_artifacts(&ctx.db).await? {
         let path = artifact_absolute_path(&row.path).ok();
 
         // An install inserts the row then links it
@@ -85,37 +73,6 @@ pub async fn collect_unused_artifacts(ctx: &ContentCtx) -> ContentResult<GcRepor
     }
 
     Ok(report)
-}
-
-async fn bundle_referenced_hashes() -> HashSet<String> {
-    let mut hashes = HashSet::new();
-    let Ok(bundles_dir) = paths::bundles_dir() else {
-        return hashes;
-    };
-    let dir = bundles_dir.join("bundles");
-    let Ok(mut entries) = polyio::read_dir(&dir).await else {
-        return hashes;
-    };
-
-    while let Ok(Some(entry)) = entries.next_entry().await {
-        let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("mrpack") {
-            continue;
-        }
-        let Ok(manifest) = crate::bundles::polymrpack::read_manifest_from_archive(&path).await
-        else {
-            continue;
-        };
-        for file in manifest.files {
-            let sha1 = match &file.kind {
-                crate::bundles::BundleFileKind::Managed { sha1, .. } => sha1.as_str(),
-                crate::bundles::BundleFileKind::External { file, .. } => file.sha1.as_str(),
-            };
-            hashes.insert(polyio::normalize_hash(sha1));
-        }
-    }
-
-    hashes
 }
 
 pub async fn find_unreferenced_files(ctx: &ContentCtx) -> ContentResult<Vec<(PathBuf, u64)>> {

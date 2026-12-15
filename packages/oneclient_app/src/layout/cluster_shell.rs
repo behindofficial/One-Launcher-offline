@@ -197,7 +197,9 @@ impl Component for ClusterShell {
                 dispatch,
                 launch_state,
                 game.is_running(cluster_id),
-                cluster.game_dir().ok(),
+                // The instance's own folder, like the Versions page row button -
+                // game_dir() would open the shared group dir for shared clusters
+                cluster.dir().ok(),
                 sharing,
             )
             .into_element()
@@ -437,10 +439,7 @@ fn cluster_tabs(
     let tab_items = tabs.into_iter().flatten().map(|tab| {
         let route = tab.route(cluster_id);
         let mut item = TabItem::new(tab.label(), tab == active);
-        if matches!(
-            tab,
-            ClusterViewShellTab::GameLog | ClusterViewShellTab::Litematica
-        ) {
+        if matches!(tab, ClusterViewShellTab::GameLog | ClusterViewShellTab::Litematica) {
             item = item.accent(colors::brand());
         }
         if let Some(route) = route {

@@ -22,6 +22,7 @@ mod folder_watch;
 mod image;
 mod import_screening;
 mod java;
+mod local_skin;
 mod logs;
 mod migration;
 mod mutations;
@@ -93,8 +94,8 @@ pub use logs::{
 };
 pub use migration::{MigrationQuery, has_migration_data, migration_detection, use_migration};
 pub use mutations::{
-    ClusterAction, ClusterMutation, invalidate_cluster_content_queries, invalidate_cluster_queries,
-    invalidate_profile_queries, use_cluster_mutation,
+    ClusterAction, ClusterMutation, invalidate_after_cli, invalidate_cluster_content_queries,
+    invalidate_cluster_queries, invalidate_profile_queries, use_cluster_mutation,
 };
 pub(crate) use mutations::{take_bundles, turn_on_bundles};
 pub use package_updates::{
@@ -107,7 +108,7 @@ pub use packages::{
     use_package_categories, use_package_meta_batch, use_package_project, use_package_search,
     use_package_versions_when, use_project_web_urls, version_list, versions_total,
 };
-pub use player_profile::use_player_profile;
+pub use player_profile::{use_player_profile, use_player_profile_when};
 pub use schematics::{
     ClusterSchematicsQuery, try_cluster_schematics, use_cluster_schematics,
     use_schematic_folder_watch,
@@ -120,7 +121,7 @@ pub use settings_profiles::{
     try_game_profile, use_cluster_profile, use_cluster_settings, use_game_profile,
     use_named_profiles,
 };
-pub use skin::use_player_skin;
+pub use skin::{use_player_skin, use_player_skin_when};
 pub use state::{query_error, query_is_busy, query_is_loading, settled_or_loading};
 pub use storage::{
     DiscardLeftoversKeys, DiscardLeftoversMutation, LeftoversQuery, StorageAction,
@@ -143,3 +144,4 @@ pub use worlds::{
     try_world_size, use_cluster_worlds, use_saves_folder_watch, use_world_datapacks,
     use_world_size,
 };
+pub use local_skin::use_local_wardrobe;

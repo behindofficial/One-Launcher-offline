@@ -12,11 +12,11 @@ use crate::Route;
 use crate::components::upload_mclogs::UploadToMclogs;
 use crate::components::{Button, Icon, IconType, OVERLAY_BASE_LEVEL, OverlayPopup, ScrollArea};
 use crate::hooks::{use_cluster, use_dispatch, use_link_confirm, use_log_action, use_upload_log};
+use crate::view::app::cluster::logs::{Confirm, confirm_overlay};
 use crate::i18n::{t, tf};
 use crate::theme;
 use crate::theme::{colors, rounded, text_size};
 use crate::utils::format_durations;
-use crate::view::app::cluster::logs::{Confirm, confirm_overlay};
 
 mod markup;
 mod mods;
@@ -33,7 +33,7 @@ const FIX_LINE_H: f32 = 20.;
 const V_SCROLLBAR_W: f32 = 16.;
 const H_SCROLLBAR_H: f32 = 14.;
 
-const DIALOG_W: f32 = 560.;
+const DIALOG_W: f32 = 720.;
 const DIALOG_PADDING: f32 = 24.;
 const DIALOG_SPACING: f32 = 16.;
 const BODY_SPACING: f32 = 16.;
@@ -49,7 +49,7 @@ const KIND_LABEL_H: f32 = 14.;
 const SUGGESTIONS_LABEL_H: f32 = 14.;
 const LINK_ROW_H: f32 = 26.;
 const CAUSE_LINE_H: f32 = 18.;
-const CAUSE_CHARS_PER_LINE: f32 = 66.;
+const CAUSE_CHARS_PER_LINE: f32 = 87.;
 const EXCERPT_LINE_H: f32 = 17.;
 const SUSPECT_HINT_H: f32 = 16.;
 const SUSPECT_MAX_LINES: f32 = 2.;
@@ -105,9 +105,13 @@ impl Component for CrashDialog {
                             .child(actions(&crash, dispatch, log_path.clone(), upload_confirm)),
                     ),
             )
-            .maybe_child((*upload_confirm.read()).zip(log_path).map(|(kind, path)| {
-                confirm_overlay(kind, upload_confirm, action, upload, path).into_element()
-            }))
+            .maybe_child(
+                (*upload_confirm.read())
+                    .zip(log_path)
+                    .map(|(kind, path)| {
+                        confirm_overlay(kind, upload_confirm, action, upload, path).into_element()
+                    }),
+            )
     }
 }
 

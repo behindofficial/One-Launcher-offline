@@ -87,8 +87,8 @@ pub use button::{
 };
 pub use charts::{BarChart, PieChart, ValueUnit, slice_color};
 pub use checkbox::checkbox_labeled;
-pub(crate) use cluster_menu::open_menu_at;
 pub use cluster_menu::{ClusterContextMenu, ClusterMenuTarget};
+pub(crate) use cluster_menu::open_menu_at;
 pub use cluster_update_popup::ClusterUpdatePopup;
 pub use code_block::CodeBlock;
 pub use color_picker::ColorPicker;
@@ -126,8 +126,8 @@ pub use modpack_confirm_popup::ModpackConfirmPopup;
 pub use navbar::{AppNavbar, OnboardingNavbar};
 pub(crate) use navbar::{window_controls, window_controls_with};
 pub use notifications::{ChevronToggle, NotificationCenter};
-pub use onedrive_warning::onedrive_warning;
 pub(crate) use optional_mods_popup::OptionalModCard;
+pub use onedrive_warning::onedrive_warning;
 pub use optional_mods_popup::OptionalModsPopup;
 pub use overlay_popup::{
     OVERLAY_BASE_LEVEL, OVERLAY_MAX_LEVEL, OverlayPopup, overlay_is_topmost, popup_surface,
@@ -150,7 +150,7 @@ pub use player_model::PlayerModel;
 pub use progress_track::progress_track;
 pub use recents_row::RecentsRow;
 pub use release_migration_popup::ReleaseMigrationPopup;
-pub use screenshot_viewer::{ScreenshotViewer, screenshot_context_menu};
+pub use screenshot_viewer::{ScreenshotViewer, copy_screenshot, screenshot_context_menu};
 pub use scrollview::{LazySection, ScrollArea, ScrollAreaCtx};
 pub(crate) use scrollview::{corrected_scroll, normalize_wheel_delta};
 pub use segmented_control::{Segment, SegmentedControl};

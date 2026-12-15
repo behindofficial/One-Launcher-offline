@@ -92,10 +92,6 @@ pub async fn install_modpack(
     ctx: &ContentCtx,
 ) -> ContentResult<ModpackInstallReport> {
     let _mutation = crate::packages::package_mutation_guard().await;
-    // Keeps the registry non-empty for the whole pack, so a cancel stays set
-    // across the gaps between batches instead of clearing itself once the
-    // current batch drains.
-    let _download_session = oneclient_net::register_download();
     let contents = &manifest.contents;
     let cluster = PackageStore::get_cluster(cluster_id, ctx).await?;
     let root = paths::cluster_game_dir(&cluster.folder_name, cluster.is_isolated())?;
@@ -245,12 +241,14 @@ pub async fn install_modpack(
     }
 
     let game_dir = root.as_path();
-    let mut loose = futures_util::stream::iter(to_write.into_iter().map(|file| async move {
+    let loose = futures_util::stream::iter(to_write.into_iter().map(|file| async move {
         let result = install_loose_file(&file, game_dir, progress, ctx).await;
         (file, result)
     }))
-    .buffer_unordered(LOOSE_CONCURRENCY);
-    while let Some((file, result)) = loose.next().await {
+    .buffer_unordered(LOOSE_CONCURRENCY)
+    .collect::<Vec<_>>()
+    .await;
+    for (file, result) in loose {
         match result {
             Ok(()) => {
                 written.insert(file.path.clone(), file.sha1.clone());
@@ -827,11 +825,9 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].0, renamed);
 
-        let picked = find_blocked_downloads(
-            std::slice::from_ref(&renamed),
-            &[blocked(&sha1, wanted.len() as u64)],
-        )
-        .await;
+        let picked =
+            find_blocked_downloads(std::slice::from_ref(&renamed), &[blocked(&sha1, wanted.len() as u64)])
+                .await;
         assert_eq!(picked.len(), 1);
     }
 }

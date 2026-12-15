@@ -1,0 +1,113 @@
+name: Publish Artifacts to Release
+
+# Copies every artifact from a finished Nightly run into a GitHub Release with
+# clean, consistent file names, so people can download builds from the Releases
+# page instead of hunting through Actions artifacts. Manual dispatch only.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Nightly run ID whose artifacts to publish
+        required: true
+        default: '48966974256'
+      tag:
+        description: Release tag to upload assets to
+        required: true
+        default: v-2.14.1
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      # Sequential API downloads, with pauses between files: fetching all of a
+      # run's artifacts in parallel gets every connection reset by the blob
+      # store ("failed after 5 retries"), and these artifacts are uploaded
+      # uncompressed (archive: false), so they must not be treated as zips.
+      - name: Download artifacts from the Nightly run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts?per_page=100" \
+            --jq '.artifacts[] | "\(.id) \(.name)"' | while read -r id name; do
+              echo "Downloading ${name} (${id})"
+              ok=0
+              for attempt in 1 2 3; do
+                if curl -fsSL --retry 3 --retry-delay 10 \
+                     -H "Authorization: Bearer ${GH_TOKEN}" \
+                     -H "Accept: application/vnd.github+json" \
+                     "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" \
+                     -o "artifacts/${name}"; then
+                  ok=1
+                  break
+                fi
+                echo "attempt ${attempt} failed, waiting before retry"
+                sleep 20
+              done
+              [ "$ok" = "1" ] || { echo "::error::failed to download ${name}"; exit 1; }
+              ls -la "artifacts/${name}"
+              sleep 5
+            done
+          ls -la artifacts
+
+      - name: Rename artifacts and build checksums
+        shell: bash
+        env:
+          TAG_NAME: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG_NAME#v-}"
+          PREFIX="OneLauncher-${VERSION}"
+          mkdir -p stage
+          copy_one() {
+            src="$(find artifacts -name "$1" -type f | head -n1)"
+            [ -n "$src" ] || { echo "::error::artifact matching '$1' not found"; exit 1; }
+            cp "$src" "stage/$2"
+            echo "$2 <- $1"
+          }
+          copy_one 'oneclient_app-windows-x86_64.exe'  "${PREFIX}-windows-x64.exe"
+          copy_one 'oneclient_app-windows-aarch64.exe' "${PREFIX}-windows-arm64.exe"
+          copy_one 'OneClient_*_aarch64.dmg'           "${PREFIX}-macos-arm64.dmg"
+          copy_one 'OneClient_*_x64.dmg'               "${PREFIX}-macos-x64.dmg"
+          copy_one 'oneclient_app-darwin-aarch64'      "${PREFIX}-macos-arm64-bin"
+          copy_one 'oneclient_app-darwin-x86_64'       "${PREFIX}-macos-x64-bin"
+          copy_one 'oneclient_app_*_x86_64.AppImage'   "${PREFIX}-linux-x64.AppImage"
+          copy_one 'oneclient_app_*_amd64.deb'         "${PREFIX}-linux-x64.deb"
+          copy_one 'oneclient_app-*-1.x86_64.rpm'      "${PREFIX}-linux-x64.rpm"
+          copy_one 'oneclient_app-linux-x86_64'        "${PREFIX}-linux-x64-bin"
+          (cd stage && sha256sum OneLauncher-* > SHA256SUMS.txt)
+          ls -la stage
+          cat stage/SHA256SUMS.txt
+
+      - name: Remove placeholder changelog.json asset if present
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          asset_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG_NAME}" --jq '.assets[] | select(.name == "changelog.json") | .id')"
+          if [ -n "$asset_id" ]; then
+            echo "Deleting placeholder asset ${asset_id}"
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}"
+          fi
+
+      - name: Upload assets to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ inputs.tag }}
+        run: gh release upload "$TAG_NAME" stage/* --clobber --repo "${GITHUB_REPOSITORY}"
+
+      - name: Show final release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ inputs.tag }}
+        run: gh release view "$TAG_NAME" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[] | "\(.name)\t\(.size)"'

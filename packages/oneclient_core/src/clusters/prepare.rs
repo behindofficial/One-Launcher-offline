@@ -76,15 +76,6 @@ pub async fn prepare_cluster(
     });
     let progress = shared_progress.or(owned.as_ref()).expect("session present");
 
-    // A cancel or pause issued against the previous download must not leak into
-    // this one; every fresh session starts with a clean control.
-    oneclient_net::begin_download_session();
-    // Held for the whole install: while this is registered the registry never
-    // empties, so a cancel stays set across the gaps between batches instead of
-    // clearing itself the moment the current batch drains and letting the
-    // queued files start up again.
-    let _download_session = oneclient_net::register_download();
-
     let result = install_cluster(
         state,
         metadata,
@@ -97,11 +88,7 @@ pub async fn prepare_cluster(
     .await;
 
     if let Some(owned) = owned {
-        if matches!(&result, Err(err) if err.is_cancelled()) {
-            owned.abort();
-        } else {
-            owned.finish();
-        }
+        owned.finish();
     }
 
     if let Err(err) = result {

@@ -1,3 +1,4 @@
+use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use freya::animation::{AnimNum, Function, OnFinish, use_animation};
 use freya::prelude::*;
@@ -27,6 +28,13 @@ const MODEL_HEIGHT_PX: f32 = 264.;
 
 const AVATAR_SIZE_PX: f32 = 36.;
 
+#[derive(Clone, PartialEq)]
+struct LoadedSkinPreview {
+    username: String,
+    skin: Option<(Bytes, bool)>,
+    cape: Option<Bytes>,
+}
+
 #[derive(PartialEq)]
 pub struct SettingsAccounts;
 
@@ -44,6 +52,13 @@ impl Component for SettingsAccounts {
         let mut username = use_state(String::new);
         let mut show_offline = use_state(|| false);
         let mut closing_offline = use_state(|| false);
+        let mut check_pending = use_state(|| false);
+        let mut check_status = use_state(|| None::<(bool, String)>);
+
+        let skin_lookup_name = use_state(String::new);
+        let mut skin_loading = use_state(|| false);
+        let mut skin_status = use_state(|| None::<(bool, String)>);
+        let mut loaded_preview = use_state(|| None::<LoadedSkinPreview>);
 
         use_side_effect(move || {
             if !*closing_offline.read() {
@@ -54,6 +69,7 @@ impl Component for SettingsAccounts {
                     closing_offline.set(false);
                     show_offline.set(false);
                     username.set(String::new());
+                    check_status.set(None);
                 }
                 MutationStateData::Settled { res: Err(_), .. } => {
                     closing_offline.set(false);
@@ -79,6 +95,77 @@ impl Component for SettingsAccounts {
             }
             add_offline.mutate(AddOfflineAccountKeys { username: name });
             closing_offline.set(true);
+        };
+
+        let on_check_username = move |_| {
+            let name = username.peek().trim().to_string();
+            if name.is_empty() || *check_pending.peek() {
+                return;
+            }
+            check_pending.set(true);
+            check_status.set(None);
+            spawn(async move {
+                let result = crate::launcher::off_ui(async move {
+                    let state = crate::launcher::state().map_err(|e| e.to_string())?;
+                    oneclient_auth::lookup_online_username(state.services.requester.http(), &name)
+                        .await
+                })
+                .await;
+                check_pending.set(false);
+                check_status.set(Some(match result {
+                    Ok(Some(found)) => (
+                        false,
+                        format!(
+                            "Used in official Minecraft by {found}. You can still create this offline account."
+                        ),
+                    ),
+                    Ok(None) => (
+                        true,
+                        "Available — no official Minecraft account uses this username.".to_string(),
+                    ),
+                    Err(err) => (
+                        false,
+                        format!("{err} You can still create this offline account."),
+                    ),
+                }));
+            });
+        };
+
+        let on_load_skin = move |_| {
+            let name = skin_lookup_name.peek().trim().to_string();
+            if name.is_empty() || *skin_loading.peek() {
+                return;
+            }
+            skin_loading.set(true);
+            skin_status.set(None);
+            spawn(async move {
+                let result =
+                    crate::launcher::off_ui(async move { fetch_official_skin(&name).await }).await;
+                skin_loading.set(false);
+                match result {
+                    Ok(preview) => {
+                        let msg = match (&preview.skin, &preview.cape) {
+                            (Some(_), Some(_)) => {
+                                format!("Loaded skin and cape for {}.", preview.username)
+                            }
+                            (Some(_), None) => {
+                                format!("Loaded skin for {} (no cape equipped).", preview.username)
+                            }
+                            (None, Some(_)) => {
+                                format!("Loaded cape for {} (default skin).", preview.username)
+                            }
+                            (None, None) => {
+                                format!("{} is using the default skin and no cape.", preview.username)
+                            }
+                        };
+                        loaded_preview.set(Some(preview));
+                        skin_status.set(Some((true, msg)));
+                    }
+                    Err(err) => {
+                        skin_status.set(Some((false, err)));
+                    }
+                }
+            });
         };
 
         let mut rows: Vec<Element> = accounts
@@ -108,10 +195,22 @@ impl Component for SettingsAccounts {
                 default_account,
                 msa.pending,
                 msa.error.clone(),
-                move |_| show_offline.set(true),
+                move |_| {
+                    check_status.set(None);
+                    show_offline.set(true);
+                },
                 {
                     let msa = msa.clone();
                     move |_| msa.start()
+                },
+                skin_lookup_name,
+                *skin_loading.read(),
+                skin_status.read().clone(),
+                loaded_preview.read().clone(),
+                on_load_skin,
+                move |_| {
+                    loaded_preview.set(None);
+                    skin_status.set(None);
                 },
             ))
             .child(section_header(t(
@@ -123,6 +222,9 @@ impl Component for SettingsAccounts {
                     username,
                     offline_uuid,
                     offline_error,
+                    *check_pending.read(),
+                    check_status.read().clone(),
+                    on_check_username,
                     on_confirm_offline,
                     show_offline,
                 )
@@ -138,6 +240,12 @@ fn hero(
     error: Option<String>,
     on_open_offline: impl FnMut(Event<PressEventData>) + 'static,
     on_add_microsoft: impl FnMut(Event<PressEventData>) + 'static,
+    skin_lookup_name: State<String>,
+    skin_loading: bool,
+    skin_status: Option<(bool, String)>,
+    loaded_preview: Option<LoadedSkinPreview>,
+    on_load_skin: impl FnMut(Event<PressEventData>) + 'static,
+    on_reset_skin: impl FnMut(Event<PressEventData>) + 'static,
 ) -> impl IntoElement {
     let (name, subtitle) = match &account {
         Some(account) if account.needs_sign_in() => (
@@ -150,6 +258,8 @@ fn hero(
             t("oneclient.settings.accounts.hero.no_account_hint"),
         ),
     };
+    let has_preview = loaded_preview.is_some();
+    let can_load_skin = !skin_loading && !skin_lookup_name.read().trim().is_empty();
 
     rect()
         .horizontal()
@@ -160,7 +270,7 @@ fn hero(
         .padding(Gaps::new_all(16.))
         .corner_radius(rounded(12.))
         .background(colors::page_elevated())
-        .child(model_frame(account.as_ref().map(|account| account.id)))
+        .child(model_frame(account.as_ref(), loaded_preview))
         .child(
             rect()
                 .vertical()
@@ -225,6 +335,54 @@ fn hero(
                                         .text(t("oneclient.settings.accounts.add_offline")),
                                 ),
                         )
+                        .child(
+                            rect()
+                                .horizontal()
+                                .width(Size::fill())
+                                .content(Content::Flex)
+                                .cross_align(Alignment::Center)
+                                .spacing(8.)
+                                .child(
+                                    rect().width(Size::flex(1.0)).child(
+                                        TextInput::new(skin_lookup_name)
+                                            .enabled(!skin_loading)
+                                            .placeholder("Minecraft username to preview skin & cape"),
+                                    ),
+                                )
+                                .child(
+                                    Button::new()
+                                        .secondary()
+                                        .enabled(can_load_skin)
+                                        .on_press(on_load_skin)
+                                        .text(if skin_loading {
+                                            "Loading..."
+                                        } else {
+                                            "Load Skin"
+                                        }),
+                                )
+                                .maybe_child(has_preview.then(|| {
+                                    Button::new()
+                                        .ghost()
+                                        .on_press(on_reset_skin)
+                                        .text("Reset")
+                                        .into_element()
+                                })),
+                        )
+                        .map(skin_status, |el, (ok, msg)| {
+                            el.child(hint_line(
+                                if ok {
+                                    IconType::CheckCircle
+                                } else {
+                                    IconType::InfoCircle
+                                },
+                                msg,
+                                if ok {
+                                    colors::fg_secondary()
+                                } else {
+                                    colors::danger()
+                                },
+                            ))
+                        })
                         .map(error, |el, msg| {
                             el.child(hint_line(IconType::AlertTriangle, msg, colors::danger()))
                         }),
@@ -233,7 +391,13 @@ fn hero(
         .into_element()
 }
 
-fn model_frame(id: Option<Uuid>) -> impl IntoElement {
+fn model_frame(
+    account: Option<&MinecraftAccount>,
+    loaded_preview: Option<LoadedSkinPreview>,
+) -> impl IntoElement {
+    let has_model = loaded_preview.is_some() || account.is_some();
+    let preview_name = loaded_preview.as_ref().map(|p| p.username.clone());
+
     rect()
         .vertical()
         .cross_align(Alignment::Center)
@@ -247,21 +411,40 @@ fn model_frame(id: Option<Uuid>) -> impl IntoElement {
                 .corner_radius(rounded(12.))
                 .background(colors::component_bg())
                 .border(border_all_color(1., colors::component_border()))
-                .child(match id {
-                    Some(id) => PlayerModel::new(id)
+                .child(match (loaded_preview, account) {
+                    (Some(preview), _) => PlayerModel::new(preview.username)
+                        .local_only()
+                        .skin(preview.skin)
+                        .cape(preview.cape)
                         .yaw(-0.5)
                         .width(Size::fill())
                         .height(Size::fill())
                         .into_element(),
-                    None => Icon::new(IconType::Users01)
+                    (None, Some(account)) => {
+                        let model_id = if account.is_offline() {
+                            format!("offline:{}", account.id)
+                        } else {
+                            account.id.to_string()
+                        };
+                        PlayerModel::new(model_id)
+                            .yaw(-0.5)
+                            .width(Size::fill())
+                            .height(Size::fill())
+                            .into_element()
+                    }
+                    (None, None) => Icon::new(IconType::Users01)
                         .size(28.)
                         .color(colors::fg_secondary())
                         .into_element(),
                 }),
         )
-        .maybe_child(id.map(|_| {
+        .maybe_child(has_model.then(|| {
+            let caption = match preview_name {
+                Some(name) => format!("{name} · {}", t("oneclient.settings.accounts.drag_to_rotate")),
+                None => t("oneclient.settings.accounts.drag_to_rotate").to_string(),
+            };
             label()
-                .text(t("oneclient.settings.accounts.drag_to_rotate"))
+                .text(caption)
                 .font_size(text_size(10.))
                 .color(colors::fg_secondary())
                 .into_element()
@@ -287,9 +470,13 @@ fn offline_dialog(
     username: State<String>,
     uuid_preview: Option<String>,
     error: Option<String>,
+    check_pending: bool,
+    check_status: Option<(bool, String)>,
+    on_check_username: impl FnMut(Event<PressEventData>) + 'static,
     on_confirm: impl FnMut(Event<PressEventData>) + 'static,
     mut show_offline: State<bool>,
 ) -> impl IntoElement {
+    let can_check = !check_pending && !username.read().trim().is_empty();
     OverlayPopup::new()
         .on_close(move |()| show_offline.set(false))
         .child(
@@ -300,7 +487,7 @@ fn offline_dialog(
                 .child(
                     rect()
                         .vertical()
-                        .width(Size::px(380.))
+                        .width(Size::px(400.))
                         .max_width(Size::window_percent(90.))
                         .spacing(16.)
                         .padding(Gaps::new_all(20.))
@@ -322,10 +509,47 @@ fn offline_dialog(
                                 .child(field_label(t(
                                     "oneclient.settings.accounts.offline.username",
                                 )))
-                                .child(TextInput::new(username).placeholder(t(
-                                    "oneclient.settings.accounts.offline.username_placeholder",
-                                ))),
+                                .child(
+                                    rect()
+                                        .horizontal()
+                                        .width(Size::fill())
+                                        .cross_align(Alignment::Center)
+                                        .spacing(8.)
+                                        .child(
+                                            rect().width(Size::flex(1.0)).child(
+                                                TextInput::new(username).placeholder(t(
+                                                    "oneclient.settings.accounts.offline.username_placeholder",
+                                                )),
+                                            ),
+                                        )
+                                        .child(
+                                            Button::new()
+                                                .secondary()
+                                                .enabled(can_check)
+                                                .on_press(on_check_username)
+                                                .text(if check_pending {
+                                                    "Checking..."
+                                                } else {
+                                                    "Check"
+                                                }),
+                                        ),
+                                ),
                         )
+                        .map(check_status, |el, (available, msg)| {
+                            el.child(hint_line(
+                                if available {
+                                    IconType::CheckCircle
+                                } else {
+                                    IconType::InfoCircle
+                                },
+                                msg,
+                                if available {
+                                    colors::brand()
+                                } else {
+                                    colors::fg_secondary()
+                                },
+                            ))
+                        })
                         .child(
                             rect()
                                 .vertical()
@@ -717,4 +941,64 @@ inventory::submit! {
         keywords: &["account", "login", "microsoft", "msa"],
         route: Route::SettingsAccounts {},
     }
+}
+
+async fn fetch_official_skin(username: &str) -> Result<LoadedSkinPreview, String> {
+    let state = crate::launcher::state().map_err(|err| err.to_string())?;
+    let requester = &state.services.requester;
+    let http = requester.http();
+
+    let Some((uuid, canonical_name)) =
+        oneclient_auth::lookup_online_profile(http, username).await?
+    else {
+        return Err(format!("No official Minecraft account uses \"{username}\"."));
+    };
+
+    let profile = oneclient_mc::fetch_player_profile_view(
+        requester,
+        &uuid.simple().to_string(),
+        None,
+    )
+    .await
+    .map_err(|err| format!("Couldn't load profile for {canonical_name}: {err}"))?;
+
+    let skin = match profile.skin_url {
+        Some(url) => {
+            let bytes = http
+                .get(&url)
+                .send()
+                .await
+                .map_err(|err| format!("Couldn't download skin: {err}"))?
+                .error_for_status()
+                .map_err(|err| format!("Couldn't download skin: {err}"))?
+                .bytes()
+                .await
+                .map_err(|err| format!("Couldn't read skin: {err}"))?;
+            Some((bytes, profile.is_slim))
+        }
+        None => None,
+    };
+
+    let cape = match profile.cape_url {
+        Some(url) => {
+            let bytes = http
+                .get(&url)
+                .send()
+                .await
+                .map_err(|err| format!("Couldn't download cape: {err}"))?
+                .error_for_status()
+                .map_err(|err| format!("Couldn't download cape: {err}"))?
+                .bytes()
+                .await
+                .map_err(|err| format!("Couldn't read cape: {err}"))?;
+            Some(bytes)
+        }
+        None => None,
+    };
+
+    Ok(LoadedSkinPreview {
+        username: canonical_name,
+        skin,
+        cape,
+    })
 }

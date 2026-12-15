@@ -24,12 +24,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::LauncherResult;
-use crate::game::diagnosis::{
-    LogFindings, MissingDependency, MissingTarget, crash_report_findings,
-};
+use crate::game::diagnosis::{LogFindings, MissingDependency, MissingTarget, crash_report_findings};
 use crate::state::LauncherState;
-pub use imcs::PlanKind as BisectPlanKind;
 use imcs::{Outcome, Plan, State, Test};
+pub use imcs::PlanKind as BisectPlanKind;
 use meta::{ClassIndex, ModMeta};
 use resolve::{Catalog, Set};
 use version::Predicate;
@@ -238,14 +236,118 @@ impl BisectStatus {
     }
 
     pub fn off_this_round(&self) -> impl Iterator<Item = &BisectMod> {
-        self.mods
-            .iter()
-            .filter(|m| !m.on && m.role != BisectRole::KeptOff)
+        self.mods.iter().filter(|m| !m.on && m.role != BisectRole::KeptOff)
     }
 
     #[must_use]
     pub fn role_of(&self, hash: &str) -> Option<BisectRole> {
         self.mods.iter().find(|m| m.hash == hash).map(|m| m.role)
+    }
+
+    /// The headline and next step a frontend shows for the search
+    #[must_use]
+    pub fn summary(&self, game_active: bool) -> (String, String) {
+        if self.finishing {
+            return (
+                "Restoring your mods".to_string(),
+                "Some mods couldn't be switched back yet. Close anything using the mod files, then try again.".to_string(),
+            );
+        }
+
+        let culprits: Vec<&str> = self.culprits().iter().map(|m| m.name.as_str()).collect();
+        let together = culprits.join(" + ");
+        let round = if self.round > 1 {
+            format!("Problem {} · ", self.round)
+        } else {
+            String::new()
+        };
+        let playing = "Play until the problem shows up, or until you're sure it won't. Close the game when you're done.";
+
+        match self.stage {
+            BisectStage::Complete if culprits.is_empty() => (
+                "No problem mod found".to_string(),
+                "Every mod was tested and none of them caused the problem. It may only happen sometimes, or come from something other than a mod.".to_string(),
+            ),
+            BisectStage::Complete => (
+                format!("Found it: {together}"),
+                if culprits.len() == 1 {
+                    "The problem still happens with only this mod and the mods it needs on."
+                        .to_string()
+                } else {
+                    "The problem only happens when all of these are on together. Turning off any one of them fixes it.".to_string()
+                },
+            ),
+            BisectStage::Halted => (
+                "The search is stuck".to_string(),
+                match &self.groups {
+                    Some((a, b)) if b.is_empty() && !a.is_empty() => format!(
+                        "The test of {} gave an unclear answer, so the search can't tell if it's part of the problem. Undo to answer again, or start over.",
+                        a.join(", ")
+                    ),
+                    _ => "Both halves of the remaining mods gave an unclear answer, so the search can't tell where the problem is. Something else may be breaking each half.".to_string(),
+                },
+            ),
+            BisectStage::Verifying => (
+                format!("{round}Checking {together} on their own"),
+                if game_active {
+                    playing.to_string()
+                } else {
+                    "Only the mods found so far and what they need are on. Launch the game to check if they cause the problem on their own.".to_string()
+                },
+            ),
+            BisectStage::Testing => {
+                let title = format!(
+                    "{round}Running mod diagnostics · test {} of about {}",
+                    self.tests_this_round + 1,
+                    self.estimate.max(1)
+                );
+                if game_active {
+                    return (title, playing.to_string());
+                }
+                let found = if culprits.is_empty() {
+                    String::new()
+                } else {
+                    format!("Found so far: {together}. ")
+                };
+                let part = |role, one: &str, other: &str| {
+                    let n = self.count(role);
+                    format!("{n} {}", if n == 1 { one } else { other })
+                };
+                (
+                    title,
+                    format!(
+                        "{found}{}, {}, {}. Launch the game and check if the problem happens.",
+                        part(BisectRole::Testing, "mod is being tested", "mods are being tested"),
+                        part(BisectRole::Cleared, "already passed and stays on", "already passed and stay on"),
+                        part(BisectRole::Waiting, "is off", "are off"),
+                    ),
+                )
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn mods_changed(&self) -> bool {
+        !self.removed.is_empty() || !self.pending.is_empty()
+    }
+
+    /// Why the search changed once the cluster's mods changed mid search
+    #[must_use]
+    pub fn changed_note(&self) -> String {
+        let mut parts = Vec::new();
+        if !self.removed.is_empty() {
+            parts.push(format!(
+                "{} left the cluster and was dropped from the search.",
+                self.removed.join(", ")
+            ));
+        }
+        if !self.pending.is_empty() {
+            parts.push(format!(
+                "{} will join the search after the next check.",
+                self.pending.join(", ")
+            ));
+        }
+        parts.join(" ")
     }
 }
 
@@ -784,11 +886,7 @@ pub async fn find_hidden_dependencies(
         .map(|dep| (dep.source, dep.target, dep.classes.len()))
         .collect();
 
-    tracing::info!(
-        cluster_id,
-        found = found.len(),
-        "looked for undeclared dependencies"
-    );
+    tracing::info!(cluster_id, found = found.len(), "looked for undeclared dependencies");
     session.saved.hidden_checked = found.is_empty();
     session.saved.hidden = found;
     bisect_dao::set_search(&state.services.db, cluster_id, &encode(&session.saved)).await?;
@@ -877,11 +975,7 @@ async fn complete_finish(state: &Arc<LauncherState>, cluster_id: i64) -> Launche
             tracing::warn!(cluster_id, %hash, error = %err, "could not restore a mod after the search");
             failure.get_or_insert(BisectError::SwitchFailed {
                 name: session.name(hash),
-                direction: if disable || !was_enabled {
-                    "off"
-                } else {
-                    "back on"
-                },
+                direction: if disable || !was_enabled { "off" } else { "back on" },
                 reason: err.to_string(),
             });
         }
@@ -1022,10 +1116,7 @@ pub async fn accept_bisect_suggestion(
     } else {
         session.names(&requesters)
     };
-    let note = format!(
-        "{} will stay on with {with}. Launch again.",
-        session.names(&targets)
-    );
+    let note = format!("{} will stay on with {with}. Launch again.", session.names(&targets));
     let mut status = advance(state, session).await?;
     bisect_dao::set_retry_note(&state.services.db, cluster_id, &note).await?;
     status.retry_note = Some(note);
@@ -1690,9 +1781,7 @@ async fn catalog(state: &Arc<LauncherState>, session: &Session) -> Catalog {
         if *kind == BisectEdgeKind::Guessed {
             extra.entry(from.clone()).or_default().insert(to.clone());
         } else if let Some(meta) = mods.get_mut(from) {
-            meta.depends
-                .entry(id)
-                .or_insert_with(|| vec![Predicate::any()]);
+            meta.depends.entry(id).or_insert_with(|| vec![Predicate::any()]);
         }
     }
     for (hash, deps) in &session.saved.ignored {
@@ -1829,13 +1918,8 @@ async fn apply(
             testing: session.testing.contains(hash),
         })
         .collect();
-    if let Err(err) = bisect_dao::save(
-        &state.services.db,
-        cluster_id,
-        &encode(&session.saved),
-        &states,
-    )
-    .await
+    if let Err(err) =
+        bisect_dao::save(&state.services.db, cluster_id, &encode(&session.saved), &states).await
     {
         // The saved round still names the old mods, so the files go back to match it
         undo_switches(state, cluster_id, &done).await;
@@ -1976,10 +2060,7 @@ fn describe(session: &Session, catalog: &Catalog) -> BisectStatus {
         BisectStage::Halted
     } else if search.complete || plan.is_none() {
         BisectStage::Complete
-    } else if plan
-        .as_ref()
-        .is_some_and(|p| p.kind == BisectPlanKind::Verification)
-    {
+    } else if plan.as_ref().is_some_and(|p| p.kind == BisectPlanKind::Verification) {
         BisectStage::Verifying
     } else {
         BisectStage::Testing
@@ -2069,13 +2150,7 @@ fn describe(session: &Session, catalog: &Catalog) -> BisectStatus {
             .map(|set| conflict_report(session, catalog, set))
             .collect(),
         pending: session.name_list(&saved.pending),
-        removed: session.name_list(
-            saved
-                .flags
-                .iter()
-                .filter(|(_, f)| f.missing)
-                .map(|(h, _)| h),
-        ),
+        removed: session.name_list(saved.flags.iter().filter(|(_, f)| f.missing).map(|(h, _)| h)),
         can_undo: can_undo(saved),
         can_continue: search.complete
             && !search.conflict.is_empty()
@@ -2143,22 +2218,14 @@ fn report(session: &Session, status: &BisectStatus) -> String {
         for m in &report.mods {
             let _ = writeln!(out, "  - {}", m.name);
             if !m.also.is_empty() {
-                let _ = writeln!(
-                    out,
-                    "      turning it off also turns off: {}",
-                    m.also.join(", ")
-                );
+                let _ = writeln!(out, "      turning it off also turns off: {}", m.also.join(", "));
             }
             if !m.maybe.is_empty() {
                 let _ = writeln!(out, "      may also need off: {}", m.maybe.join(", "));
             }
         }
         if !report.if_all_also.is_empty() {
-            let _ = writeln!(
-                out,
-                "  turning all of them off also turns off: {}",
-                report.if_all_also.join(", ")
-            );
+            let _ = writeln!(out, "  turning all of them off also turns off: {}", report.if_all_also.join(", "));
         }
     };
     for (index, earlier) in status.earlier.iter().enumerate() {
@@ -2196,47 +2263,19 @@ fn report(session: &Session, status: &BisectStatus) -> String {
             test.before.iteration,
             test.before.step
         );
-        let _ = writeln!(
-            out,
-            "      tested: {}",
-            session.name_list(&test.plan.targets()).join(", ")
-        );
-        let _ = writeln!(
-            out,
-            "      found so far: {}",
-            session.name_list(&test.before.conflict).join(", ")
-        );
-        let _ = writeln!(
-            out,
-            "      suspects: {}",
-            session.name_list(&test.before.candidate_set()).join(", ")
-        );
-        let _ = writeln!(
-            out,
-            "      cleared: {}",
-            session.name_list(&test.before.cleared_set()).join(", ")
-        );
+        let _ = writeln!(out, "      tested: {}", session.name_list(&test.plan.targets()).join(", "));
+        let _ = writeln!(out, "      found so far: {}", session.name_list(&test.before.conflict).join(", "));
+        let _ = writeln!(out, "      suspects: {}", session.name_list(&test.before.candidate_set()).join(", "));
+        let _ = writeln!(out, "      cleared: {}", session.name_list(&test.before.cleared_set()).join(", "));
         let _ = writeln!(out, "      mods on: {}", test.enabled.len());
     }
 
     let search = &session.saved.state;
     let _ = writeln!(out, "\nRight now");
-    let _ = writeln!(
-        out,
-        "  suspects: {}",
-        session.name_list(&search.candidate_set()).join(", ")
-    );
-    let _ = writeln!(
-        out,
-        "  cleared: {}",
-        session.name_list(&search.cleared_set()).join(", ")
-    );
+    let _ = writeln!(out, "  suspects: {}", session.name_list(&search.candidate_set()).join(", "));
+    let _ = writeln!(out, "  cleared: {}", session.name_list(&search.cleared_set()).join(", "));
     if !status.pending.is_empty() {
-        let _ = writeln!(
-            out,
-            "  joining after the next check: {}",
-            status.pending.join(", ")
-        );
+        let _ = writeln!(out, "  joining after the next check: {}", status.pending.join(", "));
     }
     out
 }
@@ -2281,11 +2320,7 @@ mod tests {
     fn estimate_matches_the_search() {
         for mods in 0..300 {
             let ids: Set = (0..mods).map(|i| i.to_string()).collect();
-            assert_eq!(
-                estimate_launches(mods),
-                State::new(ids, 1).estimate(),
-                "{mods}"
-            );
+            assert_eq!(estimate_launches(mods), State::new(ids, 1).estimate(), "{mods}");
         }
     }
 
@@ -2331,9 +2366,10 @@ mod tests {
         let all = ["x", "y", "z"].map(String::from);
         let mut saved = Saved::fresh(&all);
         let mut needs_y = ModMeta::library("x.jar");
-        needs_y
-            .depends
-            .insert(ModMeta::library("y.jar").id, vec![Predicate::any()]);
+        needs_y.depends.insert(
+            ModMeta::library("y.jar").id,
+            vec![Predicate::any()],
+        );
         let catalog = Catalog::new(
             BTreeMap::from([
                 ("x".to_string(), needs_y),
@@ -2368,5 +2404,61 @@ mod tests {
         assert!(can_undo(&saved));
         saved.state = State::new(hashes(&["b"]), 2);
         assert!(!can_undo(&saved));
+    }
+
+    #[test]
+    fn the_summary_counts_mods_and_names_what_was_found() {
+        let role_mod = |name: &str, role| BisectMod {
+            hash: name.into(),
+            name: name.into(),
+            role,
+            choice: BisectChoice::Search,
+            on: role != BisectRole::Waiting,
+        };
+        let mut status = BisectStatus {
+            cluster_id: 1,
+            stage: BisectStage::Testing,
+            round: 1,
+            iteration: 0,
+            tests_this_round: 0,
+            estimate: 3,
+            pending_exit: BisectExit::None,
+            mods: vec![
+                role_mod("a", BisectRole::Testing),
+                role_mod("b", BisectRole::Waiting),
+                role_mod("c", BisectRole::Waiting),
+            ],
+            current: ConflictReport::default(),
+            earlier: Vec::new(),
+            pending: Vec::new(),
+            removed: Vec::new(),
+            can_undo: false,
+            can_continue: false,
+            groups: None,
+            can_look_for_hidden: false,
+            hidden: Vec::new(),
+            unresolvable: Vec::new(),
+            history: Vec::new(),
+            resolution_problem: None,
+            retry_note: None,
+            suggestion: None,
+            finishing: false,
+        };
+
+        let (title, body) = status.summary(false);
+        assert_eq!(title, "Running mod diagnostics · test 1 of about 3");
+        assert_eq!(
+            body,
+            "1 mod is being tested, 0 already passed and stay on, 2 are off. Launch the game and check if the problem happens."
+        );
+
+        status.stage = BisectStage::Complete;
+        status.current.mods = vec![CascadeMod {
+            hash: "a".into(),
+            name: "a".into(),
+            also: Vec::new(),
+            maybe: Vec::new(),
+        }];
+        assert_eq!(status.summary(false).0, "Found it: a");
     }
 }

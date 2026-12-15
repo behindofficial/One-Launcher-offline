@@ -103,7 +103,11 @@ fn shared_prefetch(
         async move {
             let _permit = ctx.prefetches.permits.acquire().await;
             let fetched = prefetch_bundle_file(&file, Some(&source), &ctx).await;
-            ctx.prefetches.running.lock().unwrap().remove(&key);
+            ctx.prefetches
+                .running
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&key);
             fetched.map_err(|err| format!("{err:#}"))
         }
     });
@@ -126,10 +130,10 @@ pub(crate) async fn prefetch_until(
         }
         None
     };
+    let task = shared_prefetch(file, child, ctx);
     if past(deadline) {
         return skip();
     }
-    let task = shared_prefetch(file, child, ctx);
     match deadline {
         Some(deadline) => {
             match tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), task).await {
@@ -143,7 +147,7 @@ pub(crate) async fn prefetch_until(
 
 fn cluster_lock(cluster_id: i64) -> Arc<AsyncMutex<()>> {
     let locks = CLUSTER_UPDATE_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut map = locks.lock().unwrap();
+    let mut map = locks.lock().unwrap_or_else(PoisonError::into_inner);
     map.entry(cluster_id)
         .or_insert_with(|| Arc::new(AsyncMutex::new(())))
         .clone()
@@ -219,7 +223,8 @@ async fn check_bundle_updates_inner(
         .filter(|name| !loaded_bundle_names.contains(name))
         .collect();
 
-    let delisted_bundles: HashSet<String> = if unavailable_tracked.is_empty() {
+    let delisted_bundles: HashSet<String> = if unavailable_tracked.is_empty() || archives.is_empty()
+    {
         HashSet::new()
     } else {
         bundle_catalog_dao::list_delisted_names_for_version_loader(
@@ -608,9 +613,6 @@ pub async fn apply_bundle_updates_with(
 
     let lock = cluster_lock(cluster_id);
     let _guard = lock.lock().await;
-    // Held so a cancel stays set while the queued prefetches drain; without it
-    // the flag clears as soon as the in-flight batch finishes.
-    let _download_session = oneclient_net::register_download();
 
     // Must run first
     // the check below never consults `enabled` so unrecorded disables would
@@ -669,8 +671,7 @@ pub async fn apply_bundle_updates_with(
         .collect();
     // Largest first. Six fetches run at once and the phase waits for the last
     // one, so a large file that starts late becomes a tail the small ones have
-    // already finished in front of. Started first, it overlaps them instead,
-    // and it also gets in before `deadline` stops new fetches from starting.
+    // already finished in front of. Started first, it overlaps them instead.
     to_fetch.sort_by_key(|file| std::cmp::Reverse(file.size));
     let fetched = futures_util::stream::iter(to_fetch.into_iter().map(|file| async move {
         let child = session.map(|s| {
@@ -748,6 +749,17 @@ pub async fn apply_bundle_updates_with(
         return Ok(result);
     }
 
+    let on_before: HashSet<String> = if has_downloads {
+        PackageStore::list_linked_artifacts(cluster_id, ctx)
+            .await?
+            .into_iter()
+            .filter(|artifact| artifact.enabled)
+            .map(|artifact| artifact.hash)
+            .collect()
+    } else {
+        HashSet::new()
+    };
+
     let wants = match PackageStore::get_cluster(cluster_id, ctx).await {
         Ok(cluster) => crate::modpacks::imported_wants(&cluster).await,
         Err(_) => Vec::new(),
@@ -785,7 +797,7 @@ pub async fn apply_bundle_updates_with(
         )
         .await
         {
-            Ok(hash) => reconcile_update(&update, &hash, &suppressing, ctx).await,
+            Ok(hash) => reconcile_update(&update, &hash, &suppressing, &on_before, ctx).await,
             Err(err) => Err(err),
         };
         match applied {
@@ -817,7 +829,7 @@ pub async fn apply_bundle_updates_with(
         )
         .await
         {
-            Ok(hash) => reconcile_addition(&addition, &hash, &suppressing, ctx).await,
+            Ok(hash) => reconcile_addition(&addition, &hash, &suppressing, &on_before, ctx).await,
             Err(err) => Err(err),
         };
         match applied {
@@ -952,17 +964,34 @@ async fn queue_optional_offers(
     }
 }
 
+async fn settle_bundle_file(
+    cluster_id: i64,
+    hash: &str,
+    suppression: Option<OverrideType>,
+    already_on: bool,
+    ctx: &ContentCtx,
+) -> ContentResult<()> {
+    if already_on {
+        PackageStore::set_artifact_enabled_to(cluster_id, hash, true, ctx).await?;
+    } else {
+        set_artifact_enabled_to(cluster_id, hash, !disable_was_deliberate(suppression), ctx)
+            .await?;
+    }
+    Ok(())
+}
+
 #[tracing::instrument(level = "debug", skip_all, fields(cluster_id = update.cluster_id, bundle = %update.bundle_name, new_version = %update.new_version_id))]
 async fn reconcile_update(
     update: &BundlePackageUpdate,
     hash: &str,
     overrides: &[ClusterBundleOverrideRow],
+    on_before: &HashSet<String>,
     ctx: &ContentCtx,
 ) -> ContentResult<()> {
     let file_id = update.new_file.kind.package_id();
     let suppression = find_user_suppression(overrides, &file_id);
-    let enabled = !disable_was_deliberate(suppression);
-    set_artifact_enabled_to(update.cluster_id, hash, enabled, ctx).await?;
+    let already_on = on_before.contains(hash) || on_before.contains(&update.installed_hash);
+    settle_bundle_file(update.cluster_id, hash, suppression, already_on, ctx).await?;
 
     if hash != update.installed_hash {
         artifact_dao::set_seen_status(&ctx.db, update.cluster_id, hash, SeenStatus::Updated)
@@ -978,12 +1007,19 @@ async fn reconcile_addition(
     addition: &BundlePackageAddition,
     hash: &str,
     overrides: &[ClusterBundleOverrideRow],
+    on_before: &HashSet<String>,
     ctx: &ContentCtx,
 ) -> ContentResult<()> {
     let file_id = addition.new_file.kind.package_id();
     let suppression = find_user_suppression(overrides, &file_id);
-    let enabled = !disable_was_deliberate(suppression);
-    set_artifact_enabled_to(addition.cluster_id, hash, enabled, ctx).await?;
+    settle_bundle_file(
+        addition.cluster_id,
+        hash,
+        suppression,
+        on_before.contains(hash),
+        ctx,
+    )
+    .await?;
 
     artifact_dao::set_seen_status(&ctx.db, addition.cluster_id, hash, SeenStatus::New).await?;
 
@@ -1838,7 +1874,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn no_download_starts_once_the_deadline_has_passed() {
+    async fn a_download_past_the_deadline_starts_without_waiting() {
         let dir = polyio::tempdir().await.unwrap();
         let (ctx, events, mut rx) = test_ctx(dir.dir_path()).await;
         let session = GroupedProgressSession::start(&events, "test");
@@ -1861,7 +1897,7 @@ mod tests {
         .await;
 
         assert!(results.is_empty());
-        assert!(ctx.prefetches.running.lock().unwrap().is_empty());
+        assert_eq!(ctx.prefetches.running.lock().unwrap().len(), 1);
         let finished = std::iter::from_fn(|| rx.try_recv().ok())
             .filter(|event| {
                 matches!(

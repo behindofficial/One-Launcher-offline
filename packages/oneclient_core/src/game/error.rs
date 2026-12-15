@@ -38,9 +38,7 @@ pub enum GameError {
     #[error("this instance is being reset; wait for the reset to finish before launching it")]
     Resetting,
 
-    #[error(
-        "the problem mod search is switching this instance's mods; launch it again once that finishes"
-    )]
+    #[error("the problem mod search is switching this instance's mods; launch it again once that finishes")]
     Diagnosing,
 
     #[error(
